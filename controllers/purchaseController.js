@@ -1,0 +1,425 @@
+const Inventory = require('../models/Inventory');
+const Purchase = require('../models/Purchase');
+const StockMovement = require('../models/StockMovement');
+const Supplier = require('../models/Supplier');
+const SupplierLedger = require('../models/SupplierLedger');
+const getNextPurchaseNumber = require('../utils/getNextPurchaseNumber');
+
+const createPurchase = async (req, res) => {
+  try {
+    const {
+      supplier: supplierId,
+      items,
+      discount = 0,
+      discountType = 'fixed',
+      tax = 0,
+      paidAmount = 0,
+      paymentMethod = 'cash',
+      notes = '',
+    } = req.body;
+
+    if (!supplierId) {
+      return res.status(400).json({ message: 'Supplier is required' });
+    }
+
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ message: 'At least one item is required' });
+    }
+
+    const supplier = await Supplier.findById(supplierId);
+    if (!supplier) {
+      return res.status(404).json({ message: 'Supplier not found' });
+    }
+
+    const preparedItems = items.map(item => {
+      if (!item.product || !item.quantity || item.price === undefined) {
+        throw new Error('Each item needs product, quantity and price');
+      }
+      const lineSubtotal = item.quantity * item.price - (item.discount || 0);
+
+      return {
+        product: item.product,
+        name: item.name,
+        sku: item.sku || '',
+        quantity: item.quantity,
+        price: item.price,
+        discount: item.discount || 0,
+        subtotal: lineSubtotal,
+      };
+    });
+
+    const subtotal = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
+
+    let discountAmount = 0;
+    if (discountType === 'percent') {
+      discountAmount = (subtotal * discount) / 100;
+    } else {
+      discountAmount = discount;
+    }
+
+    const grandTotal = subtotal - discountAmount + tax;
+
+    if (paidAmount < 0 || paidAmount > grandTotal) {
+      return res.status(400).json({
+        message: 'Paid amount must be between 0 and grand total',
+      });
+    }
+
+    const remainingAmount = grandTotal - paidAmount;
+
+    let paymentStatus = 'paid';
+    if (paidAmount === 0) paymentStatus = 'unpaid';
+    else if (paidAmount < grandTotal) paymentStatus = 'partial';
+
+    let purchaseType = 'cash';
+    if (paidAmount === 0) purchaseType = 'credit';
+    else if (paidAmount < grandTotal) purchaseType = 'partial';
+
+    const invoiceNumber = await getNextPurchaseNumber();
+
+    const purchase = await Purchase.create({
+      invoiceNumber,
+      supplier: supplier._id,
+      supplierName: supplier.name,
+      supplierPhone: supplier.phone,
+      items: preparedItems,
+      subtotal,
+      discount: discountAmount,
+      discountType,
+      tax,
+      grandTotal,
+      paidAmount,
+      remainingAmount,
+      paymentMethod,
+      purchaseType,
+      paymentStatus,
+      notes,
+      createdBy: req.user ? req.user._id : null,
+    });
+
+    for (const item of preparedItems) {
+      const inventory = await Inventory.findOneAndUpdate(
+        { product: item.product },
+        {
+          $inc: { currentStock: item.quantity },
+          $set: { lastMovementAt: new Date(), lastRestockedAt: new Date() },
+        },
+        { new: true }
+      );
+
+      if (inventory) {
+        await StockMovement.create({
+          product: item.product,
+          type: 'increase',
+          quantity: item.quantity,
+          previousStock: inventory.currentStock - item.quantity,
+          newStock: inventory.currentStock,
+          reason: 'purchase',
+          reference: invoiceNumber,
+          referenceId: purchase._id,
+          performedBy: req.user ? req.user._id : null,
+          location: inventory.location,
+        });
+      }
+    }
+
+    if (remainingAmount > 0) {
+      const newBalance = supplier.currentBalance + remainingAmount;
+
+      await Supplier.findByIdAndUpdate(supplier._id, {
+        currentBalance: newBalance,
+        lastTransactionAt: new Date(),
+      });
+
+      await SupplierLedger.create({
+        supplier: supplier._id,
+        type: 'purchase',
+        debit: paidAmount,
+        credit: grandTotal,
+        balanceAfter: newBalance,
+        reference: invoiceNumber,
+        referenceId: purchase._id,
+        description: `Purchase ${invoiceNumber}`,
+        paymentMethod,
+        performedBy: req.user ? req.user._id : null,
+      });
+    }
+
+    return res.status(201).json({
+      message: 'Purchase created successfully',
+      purchase,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ message: 'Invoice number conflict, try again' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const getPurchases = async (req, res) => {
+  try {
+    const {
+      supplier,
+      paymentStatus,
+      purchaseType,
+      status,
+      from,
+      to,
+      sort,
+      page = 1,
+      limit = 10,
+    } = req.query;
+
+    const query = {};
+
+    if (supplier) query.supplier = supplier;
+    if (paymentStatus) query.paymentStatus = paymentStatus;
+    if (purchaseType) query.purchaseType = purchaseType;
+    if (status) query.status = status;
+
+    if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = new Date(from);
+      if (to) query.createdAt.$lte = new Date(to);
+    }
+
+    const sortBy = sort ? sort.split(',').join(' ') : '-createdAt';
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Number(limit));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [purchases, total] = await Promise.all([
+      Purchase.find(query)
+        .populate('supplier', 'name phone')
+        .populate('createdBy', 'username email')
+        .sort(sortBy)
+        .skip(skip)
+        .limit(limitNum),
+      Purchase.countDocuments(query),
+    ]);
+
+    return res.json({
+      message: 'Purchases fetched successfully',
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+      count: purchases.length,
+      purchases,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const getPurchase = async (req, res) => {
+  try {
+    const purchase = await Purchase.findById(req.params.id)
+      .populate('supplier', 'name phone email address company')
+      .populate('createdBy', 'username email')
+      .populate('items.product', 'name sku');
+
+    if (!purchase) {
+      return res.status(404).json({ message: 'Purchase not found' });
+    }
+
+    return res.json({ purchase });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid purchase ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const searchPurchases = async (req, res) => {
+  try {
+    const { q } = req.query;
+
+    if (!q) {
+      return res.status(400).json({ message: "Search query 'q' is required" });
+    }
+
+    const purchases = await Purchase.find({
+      $or: [
+        { invoiceNumber: { $regex: q, $options: 'i' } },
+        { supplierName: { $regex: q, $options: 'i' } },
+        { supplierPhone: { $regex: q, $options: 'i' } },
+      ],
+    })
+      .populate('supplier', 'name phone')
+      .sort('-createdAt')
+      .limit(20);
+
+    return res.json({
+      count: purchases.length,
+      purchases,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const filterPurchases = async (req, res) => {
+  try {
+    const {
+      paymentStatus,
+      purchaseType,
+      status,
+      supplier,
+      minTotal,
+      maxTotal,
+      from,
+      to,
+      page = 1,
+      limit = 10,
+    } = req.query;
+
+    const query = {};
+
+    if (paymentStatus) query.paymentStatus = paymentStatus;
+    if (purchaseType) query.purchaseType = purchaseType;
+    if (status) query.status = status;
+    if (supplier) query.supplier = supplier;
+
+    if (minTotal || maxTotal) {
+      query.grandTotal = {};
+      if (minTotal) query.grandTotal.$gte = Number(minTotal);
+      if (maxTotal) query.grandTotal.$lte = Number(maxTotal);
+    }
+
+    if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = new Date(from);
+      if (to) query.createdAt.$lte = new Date(to);
+    }
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Number(limit));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [purchases, total] = await Promise.all([
+      Purchase.find(query)
+        .populate('supplier', 'name phone')
+        .sort('-createdAt')
+        .skip(skip)
+        .limit(limitNum),
+      Purchase.countDocuments(query),
+    ]);
+
+    return res.json({
+      message: 'Purchases filtered successfully',
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+      count: purchases.length,
+      purchases,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const cancelPurchase = async (req, res) => {
+  try {
+    const { reason = '' } = req.body;
+
+    const purchase = await Purchase.findById(req.params.id);
+    if (!purchase) {
+      return res.status(404).json({ message: 'Purchase not found' });
+    }
+
+    if (purchase.status !== 'completed') {
+      return res.status(400).json({
+        message: `Purchase is already ${purchase.status}`,
+      });
+    }
+
+    for (const item of purchase.items) {
+      const inventory = await Inventory.findOneAndUpdate(
+        {
+          product: item.product,
+          currentStock: { $gte: item.quantity },
+        },
+        {
+          $inc: { currentStock: -item.quantity },
+          $set: { lastMovementAt: new Date() },
+        },
+        { new: true }
+      );
+
+      if (!inventory) {
+        return res.status(400).json({
+          message: `Cannot cancel — stock already consumed for ${item.name}`,
+        });
+      }
+
+      await StockMovement.create({
+        product: item.product,
+        type: 'decrease',
+        quantity: item.quantity,
+        previousStock: inventory.currentStock + item.quantity,
+        newStock: inventory.currentStock,
+        reason: `purchase cancelled: ${reason}`,
+        reference: purchase.invoiceNumber,
+        referenceId: purchase._id,
+        performedBy: req.user ? req.user._id : null,
+        location: inventory.location,
+      });
+    }
+
+    if (purchase.remainingAmount > 0) {
+      const supplier = await Supplier.findById(purchase.supplier);
+
+      if (supplier) {
+        const newBalance = supplier.currentBalance - purchase.remainingAmount;
+
+        await Supplier.findByIdAndUpdate(supplier._id, {
+          currentBalance: newBalance,
+          lastTransactionAt: new Date(),
+        });
+
+        await SupplierLedger.create({
+          supplier: supplier._id,
+          type: 'return',
+          debit: purchase.grandTotal,
+          credit: purchase.paidAmount,
+          balanceAfter: newBalance,
+          reference: purchase.invoiceNumber,
+          referenceId: purchase._id,
+          description: `Cancelled purchase ${purchase.invoiceNumber}: ${reason}`,
+          paymentMethod: purchase.paymentMethod,
+          performedBy: req.user ? req.user._id : null,
+        });
+      }
+    }
+
+    purchase.status = 'cancelled';
+    purchase.notes = purchase.notes
+      ? `${purchase.notes} | Cancelled: ${reason}`
+      : `Cancelled: ${reason}`;
+    await purchase.save();
+
+    return res.json({
+      message: 'Purchase cancelled successfully',
+      purchase,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid purchase ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+module.exports = {
+  createPurchase,
+  getPurchases,
+  getPurchase,
+  searchPurchases,
+  filterPurchases,
+  cancelPurchase,
+};

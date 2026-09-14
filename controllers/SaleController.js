@@ -1,0 +1,658 @@
+const Customer = require('../models/Customer');
+const CustomerLedger = require('../models/CustomerLedger');
+const Inventory = require('../models/Inventory');
+const Sale = require('../models/Sale');
+const StockMovement = require('../models/StockMovement');
+const getNextInvoiceNumber = require('../utils/getNextInvoiceNumber');
+
+// CREATE SALE (existing — unchanged)
+const createSale = async (req, res) => {
+  try {
+    const {
+      customer: customerId,
+      customerName,
+      customerPhone,
+      items,
+      discount = 0,
+      discountType = 'fixed',
+      tax = 0,
+      paidAmount = 0,
+      paymentMethod = 'cash',
+      notes = '',
+    } = req.body;
+
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ message: 'At least one item is required' });
+    }
+
+    const preparedItems = items.map(item => {
+      if (!item.product || !item.quantity || item.price === undefined) {
+        throw new Error('Each item needs product, quantity and price');
+      }
+      const lineSubtotal = item.quantity * item.price - (item.discount || 0);
+
+      return {
+        product: item.product,
+        name: item.name,
+        sku: item.sku || '',
+        quantity: item.quantity,
+        price: item.price,
+        discount: item.discount || 0,
+        subtotal: lineSubtotal,
+      };
+    });
+
+    const subtotal = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
+
+    let discountAmount = 0;
+    if (discountType === 'percent') {
+      discountAmount = (subtotal * discount) / 100;
+    } else {
+      discountAmount = discount;
+    }
+
+    const grandTotal = subtotal - discountAmount + tax;
+
+    if (paidAmount < 0 || paidAmount > grandTotal) {
+      return res.status(400).json({
+        message: 'Paid amount must be between 0 and grand total',
+      });
+    }
+
+    const remainingAmount = grandTotal - paidAmount;
+
+    let paymentStatus = 'paid';
+    if (paidAmount === 0) paymentStatus = 'unpaid';
+    else if (paidAmount < grandTotal) paymentStatus = 'partial';
+
+    let saleType = 'cash';
+    if (paidAmount === 0) saleType = 'credit';
+    else if (paidAmount < grandTotal) saleType = 'partial';
+
+    let customer = null;
+    if (customerId) {
+      customer = await Customer.findById(customerId);
+      if (!customer) {
+        return res.status(404).json({ message: 'Customer not found' });
+      }
+    }
+
+    if ((saleType === 'credit' || saleType === 'partial') && !customer) {
+      return res.status(400).json({
+        message: 'Credit/partial sales require a registered customer',
+      });
+    }
+
+    const invoiceNumber = await getNextInvoiceNumber();
+
+    const sale = await Sale.create({
+      invoiceNumber,
+      customer: customer ? customer._id : null,
+      customerName: customer ? customer.name : customerName || 'Walk-in Customer',
+      customerPhone: customer ? customer.phone : customerPhone || '',
+      items: preparedItems,
+      subtotal,
+      discount: discountAmount,
+      discountType,
+      tax,
+      grandTotal,
+      paidAmount,
+      remainingAmount,
+      paymentMethod,
+      saleType,
+      paymentStatus,
+      notes,
+      cashier: req.user ? req.user._id : null,
+    });
+
+    for (const item of preparedItems) {
+      const inventory = await Inventory.findOneAndUpdate(
+        {
+          product: item.product,
+          currentStock: { $gte: item.quantity },
+        },
+        {
+          $inc: { currentStock: -item.quantity },
+          $set: { lastMovementAt: new Date() },
+        },
+        { new: true }
+      );
+
+      if (!inventory) {
+        await Sale.findByIdAndDelete(sale._id);
+        return res.status(400).json({
+          message: `Insufficient stock for ${item.name}`,
+        });
+      }
+
+      await StockMovement.create({
+        product: item.product,
+        type: 'decrease',
+        quantity: item.quantity,
+        previousStock: inventory.currentStock + item.quantity,
+        newStock: inventory.currentStock,
+        reason: 'sale',
+        reference: invoiceNumber,
+        referenceId: sale._id,
+        performedBy: req.user ? req.user._id : null,
+        location: inventory.location,
+      });
+    }
+
+    if (customer && remainingAmount > 0) {
+      const newBalance = customer.currentBalance + remainingAmount;
+
+      await Customer.findByIdAndUpdate(customer._id, {
+        currentBalance: newBalance,
+        lastTransactionAt: new Date(),
+      });
+
+      await CustomerLedger.create({
+        customer: customer._id,
+        type: 'sale',
+        debit: grandTotal,
+        credit: paidAmount,
+        balanceAfter: newBalance,
+        reference: invoiceNumber,
+        referenceId: sale._id,
+        description: `Sale ${invoiceNumber}`,
+        paymentMethod,
+        performedBy: req.user ? req.user._id : null,
+      });
+    }
+
+    return res.status(201).json({
+      message: 'Sale created successfully',
+      sale,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ message: 'Invoice number conflict, try again' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// SALES HISTORY (list + filter + sort + paginate)
+const getSales = async (req, res) => {
+  try {
+    const {
+      customer,
+      paymentStatus,
+      saleType,
+      status,
+      cashier,
+      from,
+      to,
+      sort,
+      page = 1,
+      limit = 10,
+    } = req.query;
+
+    const query = {};
+
+    if (customer) query.customer = customer;
+    if (paymentStatus) query.paymentStatus = paymentStatus;
+    if (saleType) query.saleType = saleType;
+    if (status) query.status = status;
+    if (cashier) query.cashier = cashier;
+
+    if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = new Date(from);
+      if (to) query.createdAt.$lte = new Date(to);
+    }
+
+    const sortBy = sort ? sort.split(',').join(' ') : '-createdAt';
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Number(limit));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [sales, total] = await Promise.all([
+      Sale.find(query)
+        .populate('customer', 'name phone')
+        .populate('cashier', 'username email')
+        .sort(sortBy)
+        .skip(skip)
+        .limit(limitNum),
+      Sale.countDocuments(query),
+    ]);
+
+    return res.json({
+      message: 'Sales fetched successfully',
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+      count: sales.length,
+      sales,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// SALE DETAILS
+const getSale = async (req, res) => {
+  try {
+    const sale = await Sale.findById(req.params.id)
+      .populate('customer', 'name phone email address')
+      .populate('cashier', 'username email')
+      .populate('items.product', 'name sku');
+
+    if (!sale) {
+      return res.status(404).json({ message: 'Sale not found' });
+    }
+
+    return res.json({ sale });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid sale ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// SEARCH SALES
+
+const searchSales = async (req, res) => {
+  try {
+    const { q } = req.query;
+
+    if (!q) {
+      return res.status(400).json({ message: "Search query 'q' is required" });
+    }
+
+    const sales = await Sale.find({
+      $or: [
+        { invoiceNumber: { $regex: q, $options: 'i' } },
+        { customerName: { $regex: q, $options: 'i' } },
+        { customerPhone: { $regex: q, $options: 'i' } },
+      ],
+    })
+      .populate('customer', 'name phone')
+      .sort('-createdAt')
+      .limit(20);
+
+    return res.json({
+      count: sales.length,
+      sales,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// FILTER SALES
+
+const filterSales = async (req, res) => {
+  try {
+    const {
+      paymentStatus,
+      saleType,
+      status,
+      customer,
+      cashier,
+      minTotal,
+      maxTotal,
+      from,
+      to,
+      page = 1,
+      limit = 10,
+    } = req.query;
+
+    const query = {};
+
+    if (paymentStatus) query.paymentStatus = paymentStatus;
+    if (saleType) query.saleType = saleType;
+    if (status) query.status = status;
+    if (customer) query.customer = customer;
+    if (cashier) query.cashier = cashier;
+
+    if (minTotal || maxTotal) {
+      query.grandTotal = {};
+      if (minTotal) query.grandTotal.$gte = Number(minTotal);
+      if (maxTotal) query.grandTotal.$lte = Number(maxTotal);
+    }
+
+    if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = new Date(from);
+      if (to) query.createdAt.$lte = new Date(to);
+    }
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Number(limit));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [sales, total] = await Promise.all([
+      Sale.find(query)
+        .populate('customer', 'name phone')
+        .sort('-createdAt')
+        .skip(skip)
+        .limit(limitNum),
+      Sale.countDocuments(query),
+    ]);
+
+    return res.json({
+      message: 'Sales filtered successfully',
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+      count: sales.length,
+      sales,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// CANCEL SALE
+
+const cancelSale = async (req, res) => {
+  try {
+    const saleId = req.params.id;
+    const { reason = '' } = req.body;
+
+    const sale = await Sale.findById(saleId);
+    if (!sale) {
+      return res.status(404).json({ message: 'Sale not found' });
+    }
+
+    if (sale.status !== 'completed') {
+      return res.status(400).json({
+        message: `Sale is already ${sale.status}`,
+      });
+    }
+
+    // Return stock + log movement
+    for (const item of sale.items) {
+      const inventory = await Inventory.findOneAndUpdate(
+        { product: item.product },
+        {
+          $inc: { currentStock: item.quantity },
+          $set: { lastMovementAt: new Date() },
+        },
+        { new: true }
+      );
+
+      if (!inventory) {
+        return res.status(400).json({
+          message: `Inventory not found for product ${item.name}`,
+        });
+      }
+
+      await StockMovement.create({
+        product: item.product,
+        type: 'return',
+        quantity: item.quantity,
+        previousStock: inventory.currentStock - item.quantity,
+        newStock: inventory.currentStock,
+        reason: `sale cancelled: ${reason}`,
+        reference: sale.invoiceNumber,
+        referenceId: sale._id,
+        performedBy: req.user ? req.user._id : null,
+        location: inventory.location,
+      });
+    }
+
+    // Reverse customer balance + ledger
+    if (sale.customer && sale.remainingAmount > 0) {
+      const customer = await Customer.findById(sale.customer);
+
+      if (customer) {
+        const newBalance = customer.currentBalance - sale.remainingAmount;
+
+        await Customer.findByIdAndUpdate(customer._id, {
+          currentBalance: newBalance,
+          lastTransactionAt: new Date(),
+        });
+
+        await CustomerLedger.create({
+          customer: customer._id,
+          type: 'return',
+          debit: sale.paidAmount,
+          credit: sale.grandTotal,
+          balanceAfter: newBalance,
+          reference: sale.invoiceNumber,
+          referenceId: sale._id,
+          description: `Cancelled sale ${sale.invoiceNumber}: ${reason}`,
+          paymentMethod: sale.paymentMethod,
+          performedBy: req.user ? req.user._id : null,
+        });
+      }
+    }
+
+    sale.status = 'cancelled';
+    sale.notes = sale.notes ? `${sale.notes} | Cancelled: ${reason}` : `Cancelled: ${reason}`;
+    await sale.save();
+
+    return res.json({
+      message: 'Sale cancelled successfully',
+      sale,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid sale ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// UPDATE SALE STATUS
+
+const updateSaleStatus = async (req, res) => {
+  try {
+    const { status } = req.body;
+
+    if (!status) {
+      return res.status(400).json({ message: 'Status is required' });
+    }
+
+    const allowed = ['completed', 'cancelled', 'returned'];
+    if (!allowed.includes(status)) {
+      return res.status(400).json({
+        message: `Status must be one of: ${allowed.join(', ')}`,
+      });
+    }
+
+    const sale = await Sale.findByIdAndUpdate(
+      req.params.id,
+      { status },
+      { new: true, runValidators: true }
+    );
+
+    if (!sale) {
+      return res.status(404).json({ message: 'Sale not found' });
+    }
+
+    return res.json({
+      message: 'Sale status updated successfully',
+      sale,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid sale ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// DAILY SALES SUMMARY
+
+const getDailySales = async (req, res) => {
+  try {
+    const { date, from, to } = req.query;
+
+    let start, end;
+
+    if (date) {
+      // Single day
+      start = new Date(date);
+      start.setHours(0, 0, 0, 0);
+      end = new Date(date);
+      end.setHours(23, 59, 59, 999);
+    } else if (from && to) {
+      // Range
+      start = new Date(from);
+      start.setHours(0, 0, 0, 0);
+      end = new Date(to);
+      end.setHours(23, 59, 59, 999);
+    } else {
+      // Default: today
+      start = new Date();
+      start.setHours(0, 0, 0, 0);
+      end = new Date();
+      end.setHours(23, 59, 59, 999);
+    }
+
+    const result = await Sale.aggregate([
+      {
+        $match: {
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalSales: { $sum: 1 },
+          totalRevenue: { $sum: '$grandTotal' },
+          totalPaid: { $sum: '$paidAmount' },
+          totalRemaining: { $sum: '$remainingAmount' },
+          totalDiscount: { $sum: '$discount' },
+          totalTax: { $sum: '$tax' },
+          cashSales: {
+            $sum: { $cond: [{ $eq: ['$saleType', 'cash'] }, 1, 0] },
+          },
+          creditSales: {
+            $sum: { $cond: [{ $eq: ['$saleType', 'credit'] }, 1, 0] },
+          },
+          partialSales: {
+            $sum: { $cond: [{ $eq: ['$saleType', 'partial'] }, 1, 0] },
+          },
+          paidSales: {
+            $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, 1, 0] },
+          },
+          unpaidSales: {
+            $sum: { $cond: [{ $eq: ['$paymentStatus', 'unpaid'] }, 1, 0] },
+          },
+          partialPaymentSales: {
+            $sum: { $cond: [{ $eq: ['$paymentStatus', 'partial'] }, 1, 0] },
+          },
+        },
+      },
+      { $project: { _id: 0 } },
+    ]);
+
+    const summary = result[0] || {
+      totalSales: 0,
+      totalRevenue: 0,
+      totalPaid: 0,
+      totalRemaining: 0,
+      totalDiscount: 0,
+      totalTax: 0,
+      cashSales: 0,
+      creditSales: 0,
+      partialSales: 0,
+      paidSales: 0,
+      unpaidSales: 0,
+      partialPaymentSales: 0,
+    };
+
+    return res.json({
+      message: 'Daily sales summary',
+      from: start,
+      to: end,
+      summary,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// DAILY SALES BREAKDOWN (per day, for a range)
+
+const getDailyBreakdown = async (req, res) => {
+  try {
+    const { from, to } = req.query;
+
+    let start, end;
+
+    if (from && to) {
+      start = new Date(from);
+      start.setHours(0, 0, 0, 0);
+      end = new Date(to);
+      end.setHours(23, 59, 59, 999);
+    } else {
+      end = new Date();
+      end.setHours(23, 59, 59, 999);
+      start = new Date();
+      start.setDate(start.getDate() - 6); // last 7 days
+      start.setHours(0, 0, 0, 0);
+    }
+
+    const breakdown = await Sale.aggregate([
+      {
+        $match: {
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
+      },
+      {
+        $group: {
+          _id: {
+            year: { $year: '$createdAt' },
+            month: { $month: '$createdAt' },
+            day: { $dayOfMonth: '$createdAt' },
+          },
+          totalSales: { $sum: 1 },
+          totalRevenue: { $sum: '$grandTotal' },
+          totalPaid: { $sum: '$paidAmount' },
+          totalRemaining: { $sum: '$remainingAmount' },
+        },
+      },
+      { $sort: { '_id.year': -1, '_id.month': -1, '_id.day': -1 } },
+      {
+        $project: {
+          _id: 0,
+          date: {
+            $dateFromParts: {
+              year: '$_id.year',
+              month: '$_id.month',
+              day: '$_id.day',
+            },
+          },
+          totalSales: 1,
+          totalRevenue: 1,
+          totalPaid: 1,
+          totalRemaining: 1,
+        },
+      },
+    ]);
+
+    return res.json({
+      message: 'Daily sales breakdown',
+      from: start,
+      to: end,
+      days: breakdown.length,
+      breakdown,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+module.exports = {
+  createSale,
+  getSales,
+  getSale,
+  searchSales,
+  filterSales,
+  cancelSale,
+  updateSaleStatus,
+  getDailySales,
+  getDailyBreakdown,
+};

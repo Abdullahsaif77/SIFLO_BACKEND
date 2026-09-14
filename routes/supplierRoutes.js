@@ -1,4 +1,4 @@
-const express = require("express");
+const express = require('express');
 const router = express.Router();
 
 const {
@@ -15,29 +15,28 @@ const {
   getOutstandingBalance,
   getStatement,
   getLedger,
-} = require("../controllers/supplierController");
-
-const { authMiddleware } = require("../middlewares/authMiddleware");
+} = require('../controllers/supplierController');
+const { authMiddleware } = require('../middlewares/authMiddleware');
 
 // List + search (must come before /:id)
-router.get("/", getSuppliers);
-router.get("/search", searchSuppliers);
+router.get('/get-suppliers', getSuppliers);
+router.get('/search', searchSuppliers);
 
 // Account reports (specific routes before /:id)
-router.get("/:supplierId/purchases", getPurchaseHistory);
-router.get("/:supplierId/payments", getPayments);
-router.get("/:supplierId/returns", getReturns);
-router.get("/:supplierId/balance", getOutstandingBalance);
-router.get("/:supplierId/statement", getStatement);
-router.get("/:supplierId/ledger", getLedger);
+router.get('/:supplierId/purchases', getPurchaseHistory);
+router.get('/:supplierId/payments', getPayments);
+router.get('/:supplierId/returns', getReturns);
+router.get('/:supplierId/balance', getOutstandingBalance);
+router.get('/:supplierId/statement', getStatement);
+router.get('/:supplierId/ledger', getLedger);
 
 // Single supplier (last so it doesn't shadow above)
-router.get("/:id", getSupplier);
+router.get('/get-supplier/:id', getSupplier);
 
 // Mutations
-router.post("/", authMiddleware, createSupplier);
-router.put("/:id", authMiddleware, updateSupplier);
-router.patch("/:id/deactivate", authMiddleware, deactivateSupplier);
-router.delete("/:id", authMiddleware, deleteSupplier);
+router.post('/create-supplier', authMiddleware, createSupplier);
+router.put('/update-supplier/:id', authMiddleware, updateSupplier);
+router.patch('/deactivate-supplier/:id/deactivate', authMiddleware, deactivateSupplier);
+router.delete('/delete-supplier/:id', authMiddleware, deleteSupplier);
 
 module.exports = router;
