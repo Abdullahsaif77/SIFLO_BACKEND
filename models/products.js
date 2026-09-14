@@ -66,13 +66,6 @@ const productSchema = new mongoose.Schema(
       min: [0, "Minimum stock level cannot be negative"],
       default: 0,
     },
-
-    currentStock: {
-      type: Number,
-      required: [true, "Current stock is required"],
-      min: [0, "Current stock cannot be negative"],
-      default: 0,
-    },
     // STATUS
     status: {
       type: String,

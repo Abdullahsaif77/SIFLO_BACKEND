@@ -8,6 +8,11 @@ const PORT = process.env.PORT;
 const  connectDb = require("./config/db")
 const authRoutes = require("./routes/authRoutes")
 const ProductsRoutes = require("./routes/ProductRoutes")
+const categoriesRoutes = require("./routes/CategoryRoutes")
+const brandRoutes = require("./routes/brandRoutes")
+const inventoryRoutes = require("./routes/inventoryRoutes")
+const customerRoutes = require("./routes/inventoryRoutes")
+const supplierRoutes = require("./routes/supplierRoutes")
 
 const app = express();
 connectDb()
@@ -20,8 +25,13 @@ app.use(express.urlencoded({ extended: true }));
 
 
 
-app.use("/api", authRoutes);
+app.use("/api",authRoutes);
 app.use("/api",ProductsRoutes)
+app.use("/api",categoriesRoutes)
+app.use("/api",brandRoutes)
+app.use("/api",inventoryRoutes)
+app.use("/api",customerRoutes)
+app.use("/api",supplierRoutes)
 
 app.listen(PORT, () => {
   console.log('Server is running ', PORT);

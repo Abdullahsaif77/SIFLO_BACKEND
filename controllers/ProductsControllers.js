@@ -13,7 +13,6 @@ const createProduct = async (req, res) => {
       sellingPrice,
       wholesalePrice,
       minimumStockLevel,
-      currentStock,
       status,
     } = req.body;
 
@@ -39,7 +38,6 @@ const createProduct = async (req, res) => {
       sellingPrice,
       wholesalePrice,
       minimumStockLevel,
-      currentStock,
       status,
     });
 

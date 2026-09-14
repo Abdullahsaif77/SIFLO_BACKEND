@@ -8,16 +8,16 @@ const {
   updateCategory,
   deleteCategory,
   searchCategories,
-} = require("../controllers/CategoryController");
+} = require("../controllers/CategoryControllers")
 
 const { authMiddleware } = require("../middlewares/authMiddleware");
 
-router.get("/", getCategories);
+router.get("/getCategories", getCategories);
 router.get("/search", searchCategories);
 router.get("/:id", getCategory);
 
-router.post("/", authMiddleware, createCategory);
-router.put("/:id", authMiddleware, updateCategory);
-router.delete("/:id", authMiddleware, deleteCategory);
+router.post("/create-category", authMiddleware, createCategory);
+router.put("/update-category/:id", authMiddleware, updateCategory);
+router.delete("/delete-category/:id", authMiddleware, deleteCategory);
 
 module.exports = router;
