@@ -691,6 +691,132 @@ const undoSupplierPayment = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// SUPPLIER LEDGER SUMMARY
+// GET /api/suppliers/:supplierId/ledger-summary
+// ─────────────────────────────────────────────
+const getSupplierLedgerSummary = async (req, res) => {
+  try {
+    const { supplierId } = req.params;
+
+    const supplier = await Supplier.findById(supplierId);
+    if (!supplier) {
+      return res.status(404).json({ message: 'Supplier not found' });
+    }
+
+    const result = await SupplierLedger.aggregate([
+      { $match: { supplier: supplier._id } },
+      {
+        $group: {
+          _id: null,
+          totalDebit: { $sum: '$debit' },
+          totalCredit: { $sum: '$credit' },
+          totalPurchases: {
+            $sum: { $cond: [{ $eq: ['$type', 'purchase'] }, '$credit', 0] },
+          },
+          totalPayments: {
+            $sum: { $cond: [{ $eq: ['$type', 'payment'] }, '$debit', 0] },
+          },
+          totalReturns: {
+            $sum: { $cond: [{ $eq: ['$type', 'return'] }, '$debit', 0] },
+          },
+          totalAdjustments: {
+            $sum: {
+              $cond: [{ $eq: ['$type', 'adjustment'] }, { $add: ['$debit', '$credit'] }, 0],
+            },
+          },
+          entries: { $sum: 1 },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          totalDebit: 1,
+          totalCredit: 1,
+          totalPurchases: 1,
+          totalPayments: 1,
+          totalReturns: 1,
+          totalAdjustments: 1,
+          entries: 1,
+          netChange: { $subtract: ['$totalCredit', '$totalDebit'] },
+        },
+      },
+    ]);
+
+    const summary = result[0] || {
+      totalDebit: 0,
+      totalCredit: 0,
+      totalPurchases: 0,
+      totalPayments: 0,
+      totalReturns: 0,
+      totalAdjustments: 0,
+      entries: 0,
+      netChange: 0,
+    };
+
+    return res.json({
+      supplierId: supplier._id,
+      name: supplier.name,
+      openingBalance: supplier.openingBalance,
+      currentBalance: supplier.currentBalance,
+      ...summary,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ─────────────────────────────────────────────
+// SUPPLIER BALANCE HISTORY (for charts)
+// GET /api/suppliers/:supplierId/balance-history?from=&to=
+// ─────────────────────────────────────────────
+const getSupplierBalanceHistory = async (req, res) => {
+  try {
+    const { supplierId } = req.params;
+    const { from, to } = req.query;
+
+    const supplier = await Supplier.findById(supplierId);
+    if (!supplier) {
+      return res.status(404).json({ message: 'Supplier not found' });
+    }
+
+    const query = { supplier: supplierId };
+    if (from || to) {
+      query.transactionDate = {};
+      if (from) query.transactionDate.$gte = new Date(from);
+      if (to) query.transactionDate.$lte = new Date(to);
+    }
+
+    const entries = await SupplierLedger.find(query).sort({ transactionDate: 1 });
+
+    const points = entries.map(e => ({
+      date: e.transactionDate,
+      type: e.type,
+      debit: e.debit,
+      credit: e.credit,
+      balance: e.balanceAfter,
+    }));
+
+    return res.json({
+      supplierId: supplier._id,
+      name: supplier.name,
+      from: from || null,
+      to: to || null,
+      openingBalance: supplier.openingBalance,
+      currentBalance: supplier.currentBalance,
+      points,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   createSupplier,
   getSuppliers,
@@ -709,4 +835,6 @@ module.exports = {
   supplierPayments,
   getSupplierPaymentHistory,
   undoSupplierPayment,
+  getSupplierLedgerSummary,
+  getSupplierBalanceHistory,
 };

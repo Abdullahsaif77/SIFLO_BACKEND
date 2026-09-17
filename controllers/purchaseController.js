@@ -1,4 +1,5 @@
 const Inventory = require('../models/Inventory');
+const Product = require('../models/products');
 const Purchase = require('../models/Purchase');
 const StockMovement = require('../models/StockMovement');
 const Supplier = require('../models/Supplier');
@@ -31,22 +32,35 @@ const createPurchase = async (req, res) => {
       return res.status(404).json({ message: 'Supplier not found' });
     }
 
-    const preparedItems = items.map(item => {
+    // ✅ Prepare items — fetch name + sku from Product
+    const preparedItems = [];
+
+    for (const item of items) {
       if (!item.product || !item.quantity || item.price === undefined) {
-        throw new Error('Each item needs product, quantity and price');
+        return res.status(400).json({
+          message: 'Each item needs product, quantity and price',
+        });
       }
+
+      const product = await Product.findById(item.product);
+      if (!product) {
+        return res.status(404).json({
+          message: `Product not found: ${item.product}`,
+        });
+      }
+
       const lineSubtotal = item.quantity * item.price - (item.discount || 0);
 
-      return {
-        product: item.product,
-        name: item.name,
-        sku: item.sku || '',
+      preparedItems.push({
+        product: product._id,
+        name: product.name,
+        sku: product.sku || '',
         quantity: item.quantity,
         price: item.price,
         discount: item.discount || 0,
         subtotal: lineSubtotal,
-      };
-    });
+      });
+    }
 
     const subtotal = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
 
@@ -97,14 +111,21 @@ const createPurchase = async (req, res) => {
       createdBy: req.user ? req.user._id : null,
     });
 
+    // Increase inventory + log movement
     for (const item of preparedItems) {
       const inventory = await Inventory.findOneAndUpdate(
         { product: item.product },
         {
           $inc: { currentStock: item.quantity },
           $set: { lastMovementAt: new Date(), lastRestockedAt: new Date() },
+          $setOnInsert: {
+            minimumStockLevel: 0,
+            maximumStockLevel: 0,
+            costPrice: item.price, // ✅ set cost on first creation
+            location: 'main-warehouse',
+          },
         },
-        { new: true }
+        { new: true, upsert: true, setDefaultsOnInsert: true }
       );
 
       if (inventory) {
@@ -123,6 +144,7 @@ const createPurchase = async (req, res) => {
       }
     }
 
+    // Update supplier balance + ledger
     if (remainingAmount > 0) {
       const newBalance = supplier.currentBalance + remainingAmount;
 

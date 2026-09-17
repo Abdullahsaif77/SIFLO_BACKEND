@@ -22,6 +22,11 @@ const saleItemSchema = new mongoose.Schema(
       required: [true, 'Quantity is required'],
       min: [0.0001, 'Quantity must be positive'],
     },
+    costPrice: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     price: {
       type: Number,
       required: [true, 'Unit price is required'],
@@ -37,6 +42,10 @@ const saleItemSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    profit: {
+      type: Number,
+      default: 0,
+    },
   },
   { _id: false }
 );
@@ -46,7 +55,6 @@ const saleSchema = new mongoose.Schema(
     invoiceNumber: {
       type: String,
       required: true,
-      unique: true,
       trim: true,
       uppercase: true,
     },
@@ -81,6 +89,20 @@ const saleSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 0,
+      default: 0,
+    },
+
+    totalCost: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalProfit: {
+      type: Number,
+      default: 0,
+    },
+    profitMargin: {
+      type: Number,
       default: 0,
     },
 
@@ -164,5 +186,7 @@ saleSchema.index({ customer: 1, createdAt: -1 });
 saleSchema.index({ invoiceNumber: 1 });
 saleSchema.index({ paymentStatus: 1 });
 saleSchema.index({ createdAt: -1 });
+saleSchema.index({ createdAt: -1, status: 1 });
+saleSchema.index({ 'items.product': 1 });
 
 module.exports = mongoose.model('Sale', saleSchema);

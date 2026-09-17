@@ -15,16 +15,16 @@ const {
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
 // Specific routes first
-router.get('/', getSales);
-router.get('/search', searchSales);
-router.get('/filter', filterSales);
-router.get('/daily', getDailySales);
-router.get('/daily-breakdown', getDailyBreakdown);
+router.get('/get-sales', getSales);
+router.get('/search-sales', searchSales);
+router.get('/filter-sales', filterSales);
+router.get('/daily-sales', getDailySales);
+router.get('/daily-breakdown-sales', getDailyBreakdown);
 
 // Dynamic :id last
-router.get('/:id', getSale);
-router.post('/', authMiddleware, createSale);
-router.post('/:id/cancel', authMiddleware, cancelSale);
-router.patch('/:id/status', authMiddleware, updateSaleStatus);
+router.get('/get-sale/:id', getSale);
+router.post('/create-sale', authMiddleware, createSale);
+router.post('/cancel-sale/:id', authMiddleware, cancelSale);
+router.patch('/status-sale/:id', authMiddleware, updateSaleStatus);
 
 module.exports = router;

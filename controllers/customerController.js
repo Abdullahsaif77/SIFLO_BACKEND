@@ -1,6 +1,9 @@
 const Customer = require('../models/Customer');
-const Customerledger = require('../models/CustomerLedger');
+const CustomerLedger = require('../models/CustomerLedger');
 
+// ─────────────────────────────────────────────
+// CREATE CUSTOMER
+// ─────────────────────────────────────────────
 const createCustomer = async (req, res) => {
   try {
     const { name, phone, email, address, notes, openingBalance, creditLimit, customerType } =
@@ -29,6 +32,19 @@ const createCustomer = async (req, res) => {
       customerType,
     });
 
+    // Log opening balance as a ledger entry
+    if (opening !== 0) {
+      await CustomerLedger.create({
+        customer: customer._id,
+        type: 'opening',
+        debit: opening > 0 ? opening : 0,
+        credit: opening < 0 ? Math.abs(opening) : 0,
+        balanceAfter: opening,
+        description: 'Opening balance',
+        performedBy: req.user ? req.user._id : null,
+      });
+    }
+
     return res.status(201).json({
       message: 'Customer created successfully',
       customer,
@@ -41,6 +57,9 @@ const createCustomer = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// GET CUSTOMERS
+// ─────────────────────────────────────────────
 const getCustomers = async (req, res) => {
   try {
     const { search, status, customerType, sort, page = 1, limit = 10 } = req.query;
@@ -83,6 +102,9 @@ const getCustomers = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// GET SINGLE CUSTOMER
+// ─────────────────────────────────────────────
 const getCustomer = async (req, res) => {
   try {
     const customer = await Customer.findById(req.params.id);
@@ -100,6 +122,9 @@ const getCustomer = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// UPDATE CUSTOMER
+// ─────────────────────────────────────────────
 const updateCustomer = async (req, res) => {
   try {
     const { name, phone, email, address, notes, creditLimit, customerType, openingBalance } =
@@ -143,6 +168,9 @@ const updateCustomer = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// DELETE CUSTOMER
+// ─────────────────────────────────────────────
 const deleteCustomer = async (req, res) => {
   try {
     const deletedCustomer = await Customer.findByIdAndDelete(req.params.id);
@@ -163,6 +191,9 @@ const deleteCustomer = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// DEACTIVATE / ACTIVATE
+// ─────────────────────────────────────────────
 const deactivateCustomer = async (req, res) => {
   try {
     const customer = await Customer.findByIdAndUpdate(
@@ -175,10 +206,7 @@ const deactivateCustomer = async (req, res) => {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    return res.json({
-      message: 'Customer deactivated successfully',
-      customer,
-    });
+    return res.json({ message: 'Customer deactivated successfully', customer });
   } catch (error) {
     if (error.kind === 'ObjectId') {
       return res.status(400).json({ message: 'Invalid customer ID' });
@@ -199,10 +227,7 @@ const activateCustomer = async (req, res) => {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    return res.json({
-      message: 'Customer activated successfully',
-      customer,
-    });
+    return res.json({ message: 'Customer activated successfully', customer });
   } catch (error) {
     if (error.kind === 'ObjectId') {
       return res.status(400).json({ message: 'Invalid customer ID' });
@@ -211,6 +236,9 @@ const activateCustomer = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// SEARCH CUSTOMERS
+// ─────────────────────────────────────────────
 const searchCustomers = async (req, res) => {
   try {
     const { q } = req.query;
@@ -227,15 +255,15 @@ const searchCustomers = async (req, res) => {
       ],
     }).limit(20);
 
-    return res.json({
-      count: customers.length,
-      customers,
-    });
+    return res.json({ count: customers.length, customers });
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }
 };
 
+// ─────────────────────────────────────────────
+// RECEIVE PAYMENT
+// ─────────────────────────────────────────────
 const customerPayments = async (req, res) => {
   try {
     const {
@@ -254,29 +282,24 @@ const customerPayments = async (req, res) => {
       return res.status(400).json({ message: 'Payment amount must be positive' });
     }
 
-    // 1. Find customer
     const customer = await Customer.findById(customerId);
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    // 2. Prevent overpayment
     if (amount > customer.currentBalance) {
       return res.status(400).json({
         message: `Payment exceeds outstanding balance (${customer.currentBalance})`,
       });
     }
 
-    // 3. Compute new balance
     const newBalance = customer.currentBalance - amount;
 
-    // 4. Update customer
     customer.currentBalance = newBalance;
     customer.lastTransactionAt = new Date();
     await customer.save();
 
-    // 5. Log ledger entry (new row, don't edit old ones)
-    const ledgerEntry = await Customerledger.create({
+    const ledgerEntry = await CustomerLedger.create({
       customer: customer._id,
       type: 'payment',
       debit: 0,
@@ -304,11 +327,14 @@ const customerPayments = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// UNDO PAYMENT
+// ─────────────────────────────────────────────
 const undoCustomerPayment = async (req, res) => {
   try {
     const paymentId = req.params.paymentId;
 
-    const payment = await Customerledger.findById(paymentId);
+    const payment = await CustomerLedger.findById(paymentId);
     if (!payment) {
       return res.status(404).json({ message: 'Payment entry not found' });
     }
@@ -322,13 +348,11 @@ const undoCustomerPayment = async (req, res) => {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    // Add back the amount that was paid
     customer.currentBalance += payment.credit;
     customer.lastTransactionAt = new Date();
     await customer.save();
 
-    // New reversing entry (never edit the original)
-    await Customerledger.create({
+    await CustomerLedger.create({
       customer: customer._id,
       type: 'adjustment',
       debit: payment.credit,
@@ -354,6 +378,9 @@ const undoCustomerPayment = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// PAYMENT HISTORY
+// ─────────────────────────────────────────────
 const getCustomerPaymentHistory = async (req, res) => {
   try {
     const { customerId } = req.params;
@@ -374,12 +401,12 @@ const getCustomerPaymentHistory = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     const [payments, total] = await Promise.all([
-      Customerledger.find(query)
+      CustomerLedger.find(query)
         .populate('performedBy', 'username email')
         .sort('-transactionDate')
         .skip(skip)
         .limit(limitNum),
-      Customerledger.countDocuments(query),
+      CustomerLedger.countDocuments(query),
     ]);
 
     const totalAmount = payments.reduce((sum, p) => sum + p.credit, 0);
@@ -402,6 +429,287 @@ const getCustomerPaymentHistory = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// ✅ NEW: CUSTOMER LEDGER (all transaction types)
+// GET /api/customers/:customerId/ledger?type=&from=&to=&page=&limit=
+// ─────────────────────────────────────────────
+const getCustomerLedger = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+    const { type, from, to, sort, page = 1, limit = 30 } = req.query;
+
+    const customer = await Customer.findById(customerId);
+    if (!customer) {
+      return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    const query = { customer: customerId };
+    if (type) query.type = type;
+
+    if (from || to) {
+      query.transactionDate = {};
+      if (from) query.transactionDate.$gte = new Date(from);
+      if (to) query.transactionDate.$lte = new Date(to);
+    }
+
+    const sortBy = sort ? sort.split(',').join(' ') : '-transactionDate';
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Number(limit));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [entries, total] = await Promise.all([
+      CustomerLedger.find(query)
+        .populate('performedBy', 'username email')
+        .sort(sortBy)
+        .skip(skip)
+        .limit(limitNum),
+      CustomerLedger.countDocuments(query),
+    ]);
+
+    return res.json({
+      message: 'Customer ledger fetched',
+      customer: {
+        id: customer._id,
+        name: customer.name,
+        phone: customer.phone,
+        currentBalance: customer.currentBalance,
+      },
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+      count: entries.length,
+      entries,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid customer ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ─────────────────────────────────────────────
+// ✅ NEW: CUSTOMER STATEMENT
+// GET /api/customers/:customerId/statement?from=&to=
+// ─────────────────────────────────────────────
+const getCustomerStatement = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+    const { from, to } = req.query;
+
+    const customer = await Customer.findById(customerId);
+    if (!customer) {
+      return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    const query = { customer: customerId };
+
+    if (from || to) {
+      query.transactionDate = {};
+      if (from) query.transactionDate.$gte = new Date(from);
+      if (to) query.transactionDate.$lte = new Date(to);
+    }
+
+    const entries = await CustomerLedger.find(query)
+      .populate('performedBy', 'username')
+      .sort({ transactionDate: 1 });
+
+    const totalDebit = entries.reduce((sum, e) => sum + e.debit, 0);
+    const totalCredit = entries.reduce((sum, e) => sum + e.credit, 0);
+
+    const openingBalance = entries.length
+      ? entries[0].balanceAfter - entries[0].debit + entries[0].credit
+      : 0;
+    const closingBalance = entries.length
+      ? entries[entries.length - 1].balanceAfter
+      : customer.currentBalance;
+
+    return res.json({
+      message: 'Customer statement fetched',
+      customer: {
+        id: customer._id,
+        name: customer.name,
+        phone: customer.phone,
+        email: customer.email,
+        address: customer.address,
+      },
+      from: from || null,
+      to: to || null,
+      openingBalance,
+      totalDebit,
+      totalCredit,
+      closingBalance,
+      currentBalance: customer.currentBalance,
+      count: entries.length,
+      entries,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid customer ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ─────────────────────────────────────────────
+// ✅ NEW: CUSTOMER OUTSTANDING BALANCE
+// GET /api/customers/:customerId/outstanding
+// ─────────────────────────────────────────────
+const getCustomerOutstanding = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+
+    const customer = await Customer.findById(customerId);
+    if (!customer) {
+      return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    return res.json({
+      customerId: customer._id,
+      name: customer.name,
+      phone: customer.phone,
+      currentBalance: customer.currentBalance,
+      outstanding: customer.currentBalance > 0 ? customer.currentBalance : 0,
+      advance: customer.currentBalance < 0 ? Math.abs(customer.currentBalance) : 0,
+      creditLimit: customer.creditLimit,
+      isOverCreditLimit: customer.creditLimit > 0 && customer.currentBalance > customer.creditLimit,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid customer ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ─────────────────────────────────────────────
+// ✅ NEW: CUSTOMER LEDGER SUMMARY
+// GET /api/customers/:customerId/ledger-summary
+// ─────────────────────────────────────────────
+const getCustomerLedgerSummary = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+
+    const customer = await Customer.findById(customerId);
+    if (!customer) {
+      return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    const result = await CustomerLedger.aggregate([
+      { $match: { customer: customer._id } },
+      {
+        $group: {
+          _id: null,
+          totalDebit: { $sum: '$debit' },
+          totalCredit: { $sum: '$credit' },
+          totalSales: {
+            $sum: { $cond: [{ $eq: ['$type', 'sale'] }, '$debit', 0] },
+          },
+          totalPayments: {
+            $sum: { $cond: [{ $eq: ['$type', 'payment'] }, '$credit', 0] },
+          },
+          totalReturns: {
+            $sum: { $cond: [{ $eq: ['$type', 'return'] }, '$credit', 0] },
+          },
+          totalAdjustments: {
+            $sum: {
+              $cond: [{ $eq: ['$type', 'adjustment'] }, { $add: ['$debit', '$credit'] }, 0],
+            },
+          },
+          entries: { $sum: 1 },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          totalDebit: 1,
+          totalCredit: 1,
+          totalSales: 1,
+          totalPayments: 1,
+          totalReturns: 1,
+          totalAdjustments: 1,
+          entries: 1,
+          netChange: { $subtract: ['$totalDebit', '$totalCredit'] },
+        },
+      },
+    ]);
+
+    const summary = result[0] || {
+      totalDebit: 0,
+      totalCredit: 0,
+      totalSales: 0,
+      totalPayments: 0,
+      totalReturns: 0,
+      totalAdjustments: 0,
+      entries: 0,
+      netChange: 0,
+    };
+
+    return res.json({
+      customerId: customer._id,
+      name: customer.name,
+      openingBalance: customer.openingBalance,
+      currentBalance: customer.currentBalance,
+      ...summary,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid customer ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ─────────────────────────────────────────────
+// ✅ NEW: CUSTOMER BALANCE HISTORY (for charts)
+// GET /api/customers/:customerId/balance-history?from=&to=
+// ─────────────────────────────────────────────
+const getCustomerBalanceHistory = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+    const { from, to } = req.query;
+
+    const customer = await Customer.findById(customerId);
+    if (!customer) {
+      return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    const query = { customer: customerId };
+    if (from || to) {
+      query.transactionDate = {};
+      if (from) query.transactionDate.$gte = new Date(from);
+      if (to) query.transactionDate.$lte = new Date(to);
+    }
+
+    const entries = await CustomerLedger.find(query).sort({ transactionDate: 1 });
+
+    const points = entries.map(e => ({
+      date: e.transactionDate,
+      type: e.type,
+      debit: e.debit,
+      credit: e.credit,
+      balance: e.balanceAfter,
+    }));
+
+    return res.json({
+      customerId: customer._id,
+      name: customer.name,
+      from: from || null,
+      to: to || null,
+      openingBalance: customer.openingBalance,
+      currentBalance: customer.currentBalance,
+      points,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid customer ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   createCustomer,
   getCustomers,
@@ -414,4 +722,10 @@ module.exports = {
   customerPayments,
   undoCustomerPayment,
   getCustomerPaymentHistory,
+  // NEW
+  getCustomerLedger,
+  getCustomerStatement,
+  getCustomerOutstanding,
+  getCustomerLedgerSummary,
+  getCustomerBalanceHistory,
 };

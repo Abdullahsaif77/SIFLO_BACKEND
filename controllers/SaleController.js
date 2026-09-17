@@ -1,11 +1,11 @@
 const Customer = require('../models/Customer');
 const CustomerLedger = require('../models/CustomerLedger');
 const Inventory = require('../models/Inventory');
+const Product = require('../models/products');
 const Sale = require('../models/Sale');
 const StockMovement = require('../models/StockMovement');
 const getNextInvoiceNumber = require('../utils/getNextInvoiceNumber');
 
-// CREATE SALE (existing — unchanged)
 const createSale = async (req, res) => {
   try {
     const {
@@ -25,24 +25,54 @@ const createSale = async (req, res) => {
       return res.status(400).json({ message: 'At least one item is required' });
     }
 
-    const preparedItems = items.map(item => {
-      if (!item.product || !item.quantity || item.price === undefined) {
-        throw new Error('Each item needs product, quantity and price');
-      }
-      const lineSubtotal = item.quantity * item.price - (item.discount || 0);
+    // ─────────────────────────────────────────
+    // 1. Prepare items — fetch name + sku + cost
+    // ─────────────────────────────────────────
+    const preparedItems = [];
 
-      return {
-        product: item.product,
-        name: item.name,
-        sku: item.sku || '',
+    for (const item of items) {
+      if (!item.product || !item.quantity || item.price === undefined) {
+        return res.status(400).json({
+          message: 'Each item needs product, quantity and price',
+        });
+      }
+
+      // ✅ Fetch product for name + sku
+      const product = await Product.findById(item.product);
+      if (!product) {
+        return res.status(404).json({
+          message: `Product not found: ${item.product}`,
+        });
+      }
+
+      // ✅ Fetch cost price from Inventory
+      const inv = await Inventory.findOne({ product: item.product });
+      const costPrice = inv ? inv.costPrice : 0;
+
+      const lineSubtotal = item.quantity * item.price - (item.discount || 0);
+      const lineCost = costPrice * item.quantity;
+      const lineProfit = lineSubtotal - lineCost;
+      const lineMargin = lineSubtotal > 0 ? (lineProfit / lineSubtotal) * 100 : 0;
+
+      preparedItems.push({
+        product: product._id,
+        name: product.name,
+        sku: product.sku || '',
         quantity: item.quantity,
         price: item.price,
+        costPrice,
         discount: item.discount || 0,
         subtotal: lineSubtotal,
-      };
-    });
+        profit: Number(lineProfit.toFixed(2)),
+        profitMargin: Number(lineMargin.toFixed(2)),
+      });
+    }
 
+    // ─────────────────────────────────────────
+    // 2. Compute totals
+    // ─────────────────────────────────────────
     const subtotal = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
+    const totalCost = preparedItems.reduce((sum, i) => sum + i.costPrice * i.quantity, 0);
 
     let discountAmount = 0;
     if (discountType === 'percent') {
@@ -52,6 +82,13 @@ const createSale = async (req, res) => {
     }
 
     const grandTotal = subtotal - discountAmount + tax;
+
+    const revenueAfterDiscount = subtotal - discountAmount;
+    const totalProfit = revenueAfterDiscount - totalCost;
+    const profitMargin =
+      revenueAfterDiscount > 0
+        ? Number(((totalProfit / revenueAfterDiscount) * 100).toFixed(2))
+        : 0;
 
     if (paidAmount < 0 || paidAmount > grandTotal) {
       return res.status(400).json({
@@ -69,6 +106,9 @@ const createSale = async (req, res) => {
     if (paidAmount === 0) saleType = 'credit';
     else if (paidAmount < grandTotal) saleType = 'partial';
 
+    // ─────────────────────────────────────────
+    // 3. Validate customer
+    // ─────────────────────────────────────────
     let customer = null;
     if (customerId) {
       customer = await Customer.findById(customerId);
@@ -83,6 +123,9 @@ const createSale = async (req, res) => {
       });
     }
 
+    // ─────────────────────────────────────────
+    // 4. Create sale
+    // ─────────────────────────────────────────
     const invoiceNumber = await getNextInvoiceNumber();
 
     const sale = await Sale.create({
@@ -103,8 +146,14 @@ const createSale = async (req, res) => {
       paymentStatus,
       notes,
       cashier: req.user ? req.user._id : null,
+      totalCost,
+      totalProfit,
+      profitMargin,
     });
 
+    // ─────────────────────────────────────────
+    // 5. Decrease inventory + log movements
+    // ─────────────────────────────────────────
     for (const item of preparedItems) {
       const inventory = await Inventory.findOneAndUpdate(
         {
@@ -139,6 +188,9 @@ const createSale = async (req, res) => {
       });
     }
 
+    // ─────────────────────────────────────────
+    // 6. Update customer balance + ledger
+    // ─────────────────────────────────────────
     if (customer && remainingAmount > 0) {
       const newBalance = customer.currentBalance + remainingAmount;
 
@@ -173,7 +225,9 @@ const createSale = async (req, res) => {
   }
 };
 
-// SALES HISTORY (list + filter + sort + paginate)
+// ─────────────────────────────────────────────
+// SALES HISTORY
+// ─────────────────────────────────────────────
 const getSales = async (req, res) => {
   try {
     const {
@@ -233,7 +287,9 @@ const getSales = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
 // SALE DETAILS
+// ─────────────────────────────────────────────
 const getSale = async (req, res) => {
   try {
     const sale = await Sale.findById(req.params.id)
@@ -254,8 +310,9 @@ const getSale = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
 // SEARCH SALES
-
+// ─────────────────────────────────────────────
 const searchSales = async (req, res) => {
   try {
     const { q } = req.query;
@@ -284,8 +341,9 @@ const searchSales = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
 // FILTER SALES
-
+// ─────────────────────────────────────────────
 const filterSales = async (req, res) => {
   try {
     const {
@@ -349,8 +407,9 @@ const filterSales = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
 // CANCEL SALE
-
+// ─────────────────────────────────────────────
 const cancelSale = async (req, res) => {
   try {
     const saleId = req.params.id;
@@ -441,8 +500,9 @@ const cancelSale = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
 // UPDATE SALE STATUS
-
+// ─────────────────────────────────────────────
 const updateSaleStatus = async (req, res) => {
   try {
     const { status } = req.body;
@@ -480,8 +540,9 @@ const updateSaleStatus = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
 // DAILY SALES SUMMARY
-
+// ─────────────────────────────────────────────
 const getDailySales = async (req, res) => {
   try {
     const { date, from, to } = req.query;
@@ -489,19 +550,16 @@ const getDailySales = async (req, res) => {
     let start, end;
 
     if (date) {
-      // Single day
       start = new Date(date);
       start.setHours(0, 0, 0, 0);
       end = new Date(date);
       end.setHours(23, 59, 59, 999);
     } else if (from && to) {
-      // Range
       start = new Date(from);
       start.setHours(0, 0, 0, 0);
       end = new Date(to);
       end.setHours(23, 59, 59, 999);
     } else {
-      // Default: today
       start = new Date();
       start.setHours(0, 0, 0, 0);
       end = new Date();
@@ -524,6 +582,9 @@ const getDailySales = async (req, res) => {
           totalRemaining: { $sum: '$remainingAmount' },
           totalDiscount: { $sum: '$discount' },
           totalTax: { $sum: '$tax' },
+          // ✅ profit fields
+          totalCost: { $sum: '$totalCost' },
+          totalProfit: { $sum: '$totalProfit' },
           cashSales: {
             $sum: { $cond: [{ $eq: ['$saleType', 'cash'] }, 1, 0] },
           },
@@ -544,7 +605,34 @@ const getDailySales = async (req, res) => {
           },
         },
       },
-      { $project: { _id: 0 } },
+      {
+        $project: {
+          _id: 0,
+          grossMargin: {
+            $cond: [
+              { $gt: ['$totalRevenue', 0] },
+              {
+                $multiply: [{ $divide: ['$totalProfit', '$totalRevenue'] }, 100],
+              },
+              0,
+            ],
+          },
+          totalSales: 1,
+          totalRevenue: 1,
+          totalPaid: 1,
+          totalRemaining: 1,
+          totalDiscount: 1,
+          totalTax: 1,
+          totalCost: 1,
+          totalProfit: 1,
+          cashSales: 1,
+          creditSales: 1,
+          partialSales: 1,
+          paidSales: 1,
+          unpaidSales: 1,
+          partialPaymentSales: 1,
+        },
+      },
     ]);
 
     const summary = result[0] || {
@@ -554,6 +642,9 @@ const getDailySales = async (req, res) => {
       totalRemaining: 0,
       totalDiscount: 0,
       totalTax: 0,
+      totalCost: 0,
+      totalProfit: 0,
+      grossMargin: 0,
       cashSales: 0,
       creditSales: 0,
       partialSales: 0,
@@ -573,8 +664,9 @@ const getDailySales = async (req, res) => {
   }
 };
 
-// DAILY SALES BREAKDOWN (per day, for a range)
-
+// ─────────────────────────────────────────────
+// DAILY SALES BREAKDOWN
+// ─────────────────────────────────────────────
 const getDailyBreakdown = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -590,7 +682,7 @@ const getDailyBreakdown = async (req, res) => {
       end = new Date();
       end.setHours(23, 59, 59, 999);
       start = new Date();
-      start.setDate(start.getDate() - 6); // last 7 days
+      start.setDate(start.getDate() - 6);
       start.setHours(0, 0, 0, 0);
     }
 
@@ -612,6 +704,9 @@ const getDailyBreakdown = async (req, res) => {
           totalRevenue: { $sum: '$grandTotal' },
           totalPaid: { $sum: '$paidAmount' },
           totalRemaining: { $sum: '$remainingAmount' },
+          // ✅ profit fields
+          totalCost: { $sum: '$totalCost' },
+          totalProfit: { $sum: '$totalProfit' },
         },
       },
       { $sort: { '_id.year': -1, '_id.month': -1, '_id.day': -1 } },
@@ -629,6 +724,8 @@ const getDailyBreakdown = async (req, res) => {
           totalRevenue: 1,
           totalPaid: 1,
           totalRemaining: 1,
+          totalCost: 1,
+          totalProfit: 1,
         },
       },
     ]);

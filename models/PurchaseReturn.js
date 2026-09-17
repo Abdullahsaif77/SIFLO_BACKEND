@@ -33,7 +33,6 @@ const purchaseReturnSchema = new mongoose.Schema(
     returnNumber: {
       type: String,
       required: true,
-      unique: true,
       trim: true,
       uppercase: true,
     },

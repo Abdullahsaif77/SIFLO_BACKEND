@@ -11,12 +11,12 @@ const {
 } = require('../controllers/purchaseReturnController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/', getPurchaseReturns);
-router.get('/search', searchPurchaseReturns);
-router.get('/purchase/:purchaseId', getReturnsByPurchase);
-router.get('/:id', getPurchaseReturn);
+router.get('/get-returnPurchases', getPurchaseReturns);
+router.get('/search-returnPurchases', searchPurchaseReturns);
+router.get('/get-returnPurchase/:purchaseId', getReturnsByPurchase);
+router.get('/get-returnPurchases/:id', getPurchaseReturn);
 
-router.post('/', authMiddleware, createPurchaseReturn);
-router.post('/:id/cancel', authMiddleware, cancelPurchaseReturn);
+router.post('/create-returnPurchase', authMiddleware, createPurchaseReturn);
+router.post('/cancel-returnPurchases/:id', authMiddleware, cancelPurchaseReturn);
 
 module.exports = router;

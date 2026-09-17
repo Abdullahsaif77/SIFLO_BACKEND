@@ -19,6 +19,8 @@ const {
   supplierPayments,
   getSupplierPaymentHistory,
   undoSupplierPayment,
+  getSupplierLedgerSummary,
+  getSupplierBalanceHistory,
 } = require('../controllers/supplierController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
@@ -42,5 +44,8 @@ router.put('/update-supplier/:id', authMiddleware, updateSupplier);
 router.patch('/deactivate-supplier/:id/deactivate', authMiddleware, deactivateSupplier);
 router.patch('/activate-supplier/:id/activate', authMiddleware, activateSupplier);
 router.delete('/delete-supplier/:id', authMiddleware, deleteSupplier);
+
+router.get('/:supplierId/ledger-summary', getSupplierLedgerSummary);
+router.get('/:supplierId/balance-history', getSupplierBalanceHistory);
 
 module.exports = router;

@@ -10,3 +10,5 @@ async function getNextInvoiceNumber() {
   const padded = String(counter.seq).padStart(5, '0');
   return `INV-${padded}`;
 }
+
+module.exports = getNextInvoiceNumber;
