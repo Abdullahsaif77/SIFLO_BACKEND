@@ -1,4 +1,5 @@
 const Customer = require('../models/Customer');
+const Customerledger = require('../models/CustomerLedger');
 
 const createCustomer = async (req, res) => {
   try {
@@ -235,6 +236,172 @@ const searchCustomers = async (req, res) => {
   }
 };
 
+const customerPayments = async (req, res) => {
+  try {
+    const {
+      customerId,
+      amount,
+      paymentMethod = 'cash',
+      reference = '',
+      description = '',
+    } = req.body;
+
+    if (!customerId || !amount) {
+      return res.status(400).json({ message: 'customerId and amount are required' });
+    }
+
+    if (amount <= 0) {
+      return res.status(400).json({ message: 'Payment amount must be positive' });
+    }
+
+    // 1. Find customer
+    const customer = await Customer.findById(customerId);
+    if (!customer) {
+      return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    // 2. Prevent overpayment
+    if (amount > customer.currentBalance) {
+      return res.status(400).json({
+        message: `Payment exceeds outstanding balance (${customer.currentBalance})`,
+      });
+    }
+
+    // 3. Compute new balance
+    const newBalance = customer.currentBalance - amount;
+
+    // 4. Update customer
+    customer.currentBalance = newBalance;
+    customer.lastTransactionAt = new Date();
+    await customer.save();
+
+    // 5. Log ledger entry (new row, don't edit old ones)
+    const ledgerEntry = await Customerledger.create({
+      customer: customer._id,
+      type: 'payment',
+      debit: 0,
+      credit: amount,
+      balanceAfter: newBalance,
+      reference: reference || `PAY-${Date.now()}`,
+      referenceId: null,
+      description: description || 'Customer payment',
+      paymentMethod,
+      performedBy: req.user ? req.user._id : null,
+    });
+
+    return res.status(201).json({
+      message: 'Payment recorded successfully',
+      previousBalance: customer.currentBalance + amount,
+      newBalance,
+      payment: amount,
+      ledgerEntry,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid customer ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const undoCustomerPayment = async (req, res) => {
+  try {
+    const paymentId = req.params.paymentId;
+
+    const payment = await Customerledger.findById(paymentId);
+    if (!payment) {
+      return res.status(404).json({ message: 'Payment entry not found' });
+    }
+
+    if (payment.type !== 'payment') {
+      return res.status(400).json({ message: `Cannot undo a "${payment.type}" entry` });
+    }
+
+    const customer = await Customer.findById(payment.customer);
+    if (!customer) {
+      return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    // Add back the amount that was paid
+    customer.currentBalance += payment.credit;
+    customer.lastTransactionAt = new Date();
+    await customer.save();
+
+    // New reversing entry (never edit the original)
+    await Customerledger.create({
+      customer: customer._id,
+      type: 'adjustment',
+      debit: payment.credit,
+      credit: 0,
+      balanceAfter: customer.currentBalance,
+      reference: payment.reference,
+      referenceId: payment._id,
+      description: `Undo payment ${payment.reference}`,
+      paymentMethod: payment.paymentMethod,
+      performedBy: req.user ? req.user._id : null,
+    });
+
+    return res.json({
+      message: 'Payment undone successfully',
+      newBalance: customer.currentBalance,
+      reversedAmount: payment.credit,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid payment ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const getCustomerPaymentHistory = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+    const { paymentMethod, from, to, page = 1, limit = 20 } = req.query;
+
+    const query = { customer: customerId, type: 'payment' };
+
+    if (paymentMethod) query.paymentMethod = paymentMethod;
+
+    if (from || to) {
+      query.transactionDate = {};
+      if (from) query.transactionDate.$gte = new Date(from);
+      if (to) query.transactionDate.$lte = new Date(to);
+    }
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Number(limit));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [payments, total] = await Promise.all([
+      Customerledger.find(query)
+        .populate('performedBy', 'username email')
+        .sort('-transactionDate')
+        .skip(skip)
+        .limit(limitNum),
+      Customerledger.countDocuments(query),
+    ]);
+
+    const totalAmount = payments.reduce((sum, p) => sum + p.credit, 0);
+
+    return res.json({
+      message: 'Customer payments fetched',
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+      count: payments.length,
+      totalAmount,
+      payments,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid customer ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   createCustomer,
   getCustomers,
@@ -244,4 +411,7 @@ module.exports = {
   deactivateCustomer,
   activateCustomer,
   searchCustomers,
+  customerPayments,
+  undoCustomerPayment,
+  getCustomerPaymentHistory,
 };

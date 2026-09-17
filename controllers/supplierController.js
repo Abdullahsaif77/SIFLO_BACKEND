@@ -1,5 +1,5 @@
-const Supplier = require("../models/Supplier");
-const SupplierLedger = require("../models/SupplierLedger");
+const Supplier = require('../models/Supplier');
+const SupplierLedger = require('../models/SupplierLedger');
 
 // ─────────────────────────────────────────────
 // CREATE SUPPLIER
@@ -20,14 +20,12 @@ const createSupplier = async (req, res) => {
     } = req.body;
 
     if (!name || !phone) {
-      return res.status(400).json({ message: "Name and phone are required" });
+      return res.status(400).json({ message: 'Name and phone are required' });
     }
 
     const existingSupplier = await Supplier.findOne({ phone });
     if (existingSupplier) {
-      return res
-        .status(409)
-        .json({ message: "Supplier with this phone already exists" });
+      return res.status(409).json({ message: 'Supplier with this phone already exists' });
     }
 
     const opening = Number(openingBalance) || 0;
@@ -49,22 +47,22 @@ const createSupplier = async (req, res) => {
     if (opening !== 0) {
       await SupplierLedger.create({
         supplier: supplier._id,
-        type: "opening",
+        type: 'opening',
         debit: opening < 0 ? Math.abs(opening) : 0,
         credit: opening > 0 ? opening : 0,
         balanceAfter: opening,
-        description: "Opening balance",
+        description: 'Opening balance',
         performedBy: req.user ? req.user._id : null,
       });
     }
 
     return res.status(201).json({
-      message: "Supplier created successfully",
+      message: 'Supplier created successfully',
       supplier,
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res.status(409).json({ message: "Supplier already exists" });
+      return res.status(409).json({ message: 'Supplier already exists' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -75,30 +73,23 @@ const createSupplier = async (req, res) => {
 // ─────────────────────────────────────────────
 const getSuppliers = async (req, res) => {
   try {
-    const {
-      search,
-      status,
-      supplierType,
-      sort,
-      page = 1,
-      limit = 10,
-    } = req.query;
+    const { search, status, supplierType, sort, page = 1, limit = 10 } = req.query;
 
     const query = {};
 
     if (search) {
       query.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { phone: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
-        { company: { $regex: search, $options: "i" } },
+        { name: { $regex: search, $options: 'i' } },
+        { phone: { $regex: search, $options: 'i' } },
+        { email: { $regex: search, $options: 'i' } },
+        { company: { $regex: search, $options: 'i' } },
       ];
     }
 
     if (status) query.status = status;
     if (supplierType) query.supplierType = supplierType;
 
-    const sortBy = sort ? sort.split(",").join(" ") : "-createdAt";
+    const sortBy = sort ? sort.split(',').join(' ') : '-createdAt';
 
     const pageNum = Math.max(1, Number(page));
     const limitNum = Math.max(1, Number(limit));
@@ -110,7 +101,7 @@ const getSuppliers = async (req, res) => {
     ]);
 
     return res.json({
-      message: "Suppliers fetched successfully",
+      message: 'Suppliers fetched successfully',
       total,
       page: pageNum,
       limit: limitNum,
@@ -131,13 +122,13 @@ const getSupplier = async (req, res) => {
     const supplier = await Supplier.findById(req.params.id);
 
     if (!supplier) {
-      return res.status(404).json({ message: "Supplier not found" });
+      return res.status(404).json({ message: 'Supplier not found' });
     }
 
     return res.json({ supplier });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid supplier ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -174,29 +165,28 @@ const updateSupplier = async (req, res) => {
     if (openingBalance !== undefined) updateData.openingBalance = openingBalance;
 
     if (Object.keys(updateData).length === 0) {
-      return res.status(400).json({ message: "No fields to update" });
+      return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updatedSupplier = await Supplier.findByIdAndUpdate(
-      req.params.id,
-      updateData,
-      { new: true, runValidators: true }
-    );
+    const updatedSupplier = await Supplier.findByIdAndUpdate(req.params.id, updateData, {
+      new: true,
+      runValidators: true,
+    });
 
     if (!updatedSupplier) {
-      return res.status(404).json({ message: "Supplier not found" });
+      return res.status(404).json({ message: 'Supplier not found' });
     }
 
     return res.json({
-      message: "Supplier updated successfully",
+      message: 'Supplier updated successfully',
       supplier: updatedSupplier,
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res.status(409).json({ message: "Phone number already in use" });
+      return res.status(409).json({ message: 'Phone number already in use' });
     }
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid supplier ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -210,16 +200,16 @@ const deleteSupplier = async (req, res) => {
     const deletedSupplier = await Supplier.findByIdAndDelete(req.params.id);
 
     if (!deletedSupplier) {
-      return res.status(404).json({ message: "Supplier not found" });
+      return res.status(404).json({ message: 'Supplier not found' });
     }
 
     return res.json({
-      message: "Supplier deleted successfully",
+      message: 'Supplier deleted successfully',
       supplier: deletedSupplier,
     });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid supplier ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -232,21 +222,45 @@ const deactivateSupplier = async (req, res) => {
   try {
     const supplier = await Supplier.findByIdAndUpdate(
       req.params.id,
-      { status: "inactive" },
+      { status: 'inactive' },
       { new: true }
     );
 
     if (!supplier) {
-      return res.status(404).json({ message: "Supplier not found" });
+      return res.status(404).json({ message: 'Supplier not found' });
     }
 
     return res.json({
-      message: "Supplier deactivated successfully",
+      message: 'Supplier deactivated successfully',
       supplier,
     });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid supplier ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const activateSupplier = async (req, res) => {
+  try {
+    const supplier = await Supplier.findByIdAndUpdate(
+      req.params.id,
+      { status: 'active' },
+      { new: true }
+    );
+
+    if (!supplier) {
+      return res.status(404).json({ message: 'Supplier not found' });
+    }
+
+    return res.json({
+      message: 'Supplier activated successfully',
+      supplier,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -265,10 +279,10 @@ const searchSuppliers = async (req, res) => {
 
     const suppliers = await Supplier.find({
       $or: [
-        { name: { $regex: q, $options: "i" } },
-        { phone: { $regex: q, $options: "i" } },
-        { email: { $regex: q, $options: "i" } },
-        { company: { $regex: q, $options: "i" } },
+        { name: { $regex: q, $options: 'i' } },
+        { phone: { $regex: q, $options: 'i' } },
+        { email: { $regex: q, $options: 'i' } },
+        { company: { $regex: q, $options: 'i' } },
       ],
     }).limit(20);
 
@@ -293,18 +307,15 @@ const getPurchaseHistory = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { supplier: supplierId, type: "purchase" };
+    const query = { supplier: supplierId, type: 'purchase' };
 
     const [purchases, total] = await Promise.all([
-      SupplierLedger.find(query)
-        .sort("-transactionDate")
-        .skip(skip)
-        .limit(limitNum),
+      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
       SupplierLedger.countDocuments(query),
     ]);
 
     return res.json({
-      message: "Purchase history fetched",
+      message: 'Purchase history fetched',
       total,
       page: pageNum,
       limit: limitNum,
@@ -329,18 +340,15 @@ const getPayments = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { supplier: supplierId, type: "payment" };
+    const query = { supplier: supplierId, type: 'payment' };
 
     const [payments, total] = await Promise.all([
-      SupplierLedger.find(query)
-        .sort("-transactionDate")
-        .skip(skip)
-        .limit(limitNum),
+      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
       SupplierLedger.countDocuments(query),
     ]);
 
     return res.json({
-      message: "Payments fetched",
+      message: 'Payments fetched',
       total,
       page: pageNum,
       limit: limitNum,
@@ -365,18 +373,15 @@ const getReturns = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { supplier: supplierId, type: "return" };
+    const query = { supplier: supplierId, type: 'return' };
 
     const [returns, total] = await Promise.all([
-      SupplierLedger.find(query)
-        .sort("-transactionDate")
-        .skip(skip)
-        .limit(limitNum),
+      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
       SupplierLedger.countDocuments(query),
     ]);
 
     return res.json({
-      message: "Returns fetched",
+      message: 'Returns fetched',
       total,
       page: pageNum,
       limit: limitNum,
@@ -397,7 +402,7 @@ const getOutstandingBalance = async (req, res) => {
     const supplier = await Supplier.findById(req.params.supplierId);
 
     if (!supplier) {
-      return res.status(404).json({ message: "Supplier not found" });
+      return res.status(404).json({ message: 'Supplier not found' });
     }
 
     return res.json({
@@ -410,8 +415,8 @@ const getOutstandingBalance = async (req, res) => {
       isOverCreditLimit: supplier.isOverCreditLimit,
     });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid supplier ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -428,7 +433,7 @@ const getStatement = async (req, res) => {
 
     const supplier = await Supplier.findById(supplierId);
     if (!supplier) {
-      return res.status(404).json({ message: "Supplier not found" });
+      return res.status(404).json({ message: 'Supplier not found' });
     }
 
     const query = { supplier: supplierId };
@@ -441,13 +446,13 @@ const getStatement = async (req, res) => {
 
     const entries = await SupplierLedger.find(query)
       .sort({ transactionDate: 1 })
-      .populate("performedBy", "username email");
+      .populate('performedBy', 'username email');
 
     const totalDebit = entries.reduce((sum, e) => sum + e.debit, 0);
     const totalCredit = entries.reduce((sum, e) => sum + e.credit, 0);
 
     return res.json({
-      message: "Supplier statement fetched",
+      message: 'Supplier statement fetched',
       supplier: {
         id: supplier._id,
         name: supplier.name,
@@ -463,8 +468,8 @@ const getStatement = async (req, res) => {
       entries,
     });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid supplier ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -487,15 +492,15 @@ const getLedger = async (req, res) => {
 
     const [entries, total] = await Promise.all([
       SupplierLedger.find(query)
-        .sort("-transactionDate")
+        .sort('-transactionDate')
         .skip(skip)
         .limit(limitNum)
-        .populate("performedBy", "username email"),
+        .populate('performedBy', 'username email'),
       SupplierLedger.countDocuments(query),
     ]);
 
     return res.json({
-      message: "Supplier ledger fetched",
+      message: 'Supplier ledger fetched',
       total,
       page: pageNum,
       limit: limitNum,
@@ -504,8 +509,183 @@ const getLedger = async (req, res) => {
       entries,
     });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid supplier ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+const supplierPayments = async (req, res) => {
+  try {
+    const {
+      supplierId,
+      amount,
+      paymentMethod = 'cash',
+      reference = '',
+      description = '',
+      paymentDate,
+    } = req.body;
+
+    if (!supplierId || !amount) {
+      return res.status(400).json({ message: 'supplierId and amount are required' });
+    }
+
+    if (amount <= 0) {
+      return res.status(400).json({ message: 'Payment amount must be positive' });
+    }
+
+    const supplier = await Supplier.findById(supplierId);
+    if (!supplier) {
+      return res.status(404).json({ message: 'Supplier not found' });
+    }
+
+    if (amount > supplier.currentBalance) {
+      return res.status(400).json({
+        message: `Payment exceeds outstanding payable (${supplier.currentBalance})`,
+      });
+    }
+
+    const balanceBefore = supplier.currentBalance;
+    const newBalance = balanceBefore - amount;
+
+    supplier.currentBalance = newBalance;
+    supplier.lastTransactionAt = new Date();
+    await supplier.save();
+
+    const ledgerEntry = await SupplierLedger.create({
+      supplier: supplier._id,
+      type: 'payment',
+      debit: amount, // payment reduces what you owe
+      credit: 0,
+      balanceAfter: newBalance,
+      reference: reference || `PAY-${Date.now()}`,
+      referenceId: null,
+      description: description || 'Supplier payment',
+      paymentMethod,
+      performedBy: req.user ? req.user._id : null,
+      transactionDate: paymentDate ? new Date(paymentDate) : new Date(),
+    });
+
+    return res.status(201).json({
+      message: 'Payment recorded successfully',
+      receipt: {
+        reference: ledgerEntry.reference,
+        date: ledgerEntry.transactionDate,
+        supplier: {
+          id: supplier._id,
+          name: supplier.name,
+          phone: supplier.phone,
+        },
+        amount,
+        paymentMethod,
+        balanceBefore,
+        balanceAfter: newBalance,
+        notes: description,
+      },
+      ledgerEntry,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+const getSupplierPaymentHistory = async (req, res) => {
+  try {
+    const { supplierId } = req.params;
+    const { paymentMethod, from, to, page = 1, limit = 20 } = req.query;
+
+    const query = { supplier: supplierId, type: 'payment' };
+
+    if (paymentMethod) query.paymentMethod = paymentMethod;
+
+    if (from || to) {
+      query.transactionDate = {};
+      if (from) query.transactionDate.$gte = new Date(from);
+      if (to) query.transactionDate.$lte = new Date(to);
+    }
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Number(limit));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [payments, total] = await Promise.all([
+      SupplierLedger.find(query)
+        .populate('performedBy', 'username email')
+        .sort('-transactionDate')
+        .skip(skip)
+        .limit(limitNum),
+      SupplierLedger.countDocuments(query),
+    ]);
+
+    const totalAmount = payments.reduce((sum, p) => sum + p.debit, 0);
+
+    return res.json({
+      message: 'Supplier payments fetched',
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+      count: payments.length,
+      totalAmount,
+      payments,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+const undoSupplierPayment = async (req, res) => {
+  try {
+    const paymentId = req.params.paymentId;
+
+    const payment = await SupplierLedger.findById(paymentId);
+    if (!payment) {
+      return res.status(404).json({ message: 'Payment entry not found' });
+    }
+
+    if (payment.type !== 'payment') {
+      return res.status(400).json({
+        message: `Cannot undo a "${payment.type}" entry`,
+      });
+    }
+
+    const supplier = await Supplier.findById(payment.supplier);
+    if (!supplier) {
+      return res.status(404).json({ message: 'Supplier not found' });
+    }
+
+    // Add back what was paid — you owe supplier again
+    supplier.currentBalance += payment.debit;
+    supplier.lastTransactionAt = new Date();
+    await supplier.save();
+
+    // New reversing entry (never edit the original)
+    await SupplierLedger.create({
+      supplier: supplier._id,
+      type: 'adjustment',
+      debit: 0,
+      credit: payment.debit, // flip: payment was debit, undo is credit
+      balanceAfter: supplier.currentBalance,
+      reference: payment.reference,
+      referenceId: payment._id,
+      description: `Undo payment ${payment.reference}`,
+      paymentMethod: payment.paymentMethod,
+      performedBy: req.user ? req.user._id : null,
+    });
+
+    return res.json({
+      message: 'Payment undone successfully',
+      newBalance: supplier.currentBalance,
+      reversedAmount: payment.debit,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid payment ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -518,6 +698,7 @@ module.exports = {
   updateSupplier,
   deleteSupplier,
   deactivateSupplier,
+  activateSupplier,
   searchSuppliers,
   getPurchaseHistory,
   getPayments,
@@ -525,4 +706,7 @@ module.exports = {
   getOutstandingBalance,
   getStatement,
   getLedger,
+  supplierPayments,
+  getSupplierPaymentHistory,
+  undoSupplierPayment,
 };

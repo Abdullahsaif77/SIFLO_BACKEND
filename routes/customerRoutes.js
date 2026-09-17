@@ -10,11 +10,18 @@ const {
   deactivateCustomer,
   activateCustomer,
   searchCustomers,
+  customerPayments,
+  undoCustomerPayment,
+  getCustomerPaymentHistory,
 } = require('../controllers/customerController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
 router.get('/get-customers', getCustomers);
 router.get('/search', searchCustomers);
+
+router.post('/payment', authMiddleware, customerPayments);
+router.post('/payment/:paymentId/undo', authMiddleware, undoCustomerPayment);
+router.get('/:customerId/payments', getCustomerPaymentHistory);
 router.get('/get-customer/:id', getCustomer);
 
 router.post('/create-customer', authMiddleware, createCustomer);
