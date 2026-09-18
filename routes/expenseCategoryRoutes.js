@@ -8,15 +8,17 @@ const {
   updateExpenseCategory,
   deleteExpenseCategory,
   deactivateExpenseCategory,
+  activateExpenseCategory,
 } = require('../controllers/expenseCategoryController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/', getExpenseCategories);
-router.get('/:id', getExpenseCategory);
+router.get('/get-expenseCategories', getExpenseCategories);
+router.get('/get-expenseCatgorey/:id', getExpenseCategory);
 
-router.post('/', authMiddleware, createExpenseCategory);
-router.put('/:id', authMiddleware, updateExpenseCategory);
-router.patch('/:id/deactivate', authMiddleware, deactivateExpenseCategory);
-router.delete('/:id', authMiddleware, deleteExpenseCategory);
+router.post('/create-expenseCategory', authMiddleware, createExpenseCategory);
+router.put('/update-expenseCategory/:id', authMiddleware, updateExpenseCategory);
+router.patch('/deactivate-expenseCategory/:id', authMiddleware, deactivateExpenseCategory);
+router.patch('/activate-expenseCategory/:id', authMiddleware, activateExpenseCategory);
+router.delete('/delete-expenseCategory/:id', authMiddleware, deleteExpenseCategory);
 
 module.exports = router;

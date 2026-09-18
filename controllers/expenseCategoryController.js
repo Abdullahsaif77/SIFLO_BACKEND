@@ -182,6 +182,30 @@ const deactivateExpenseCategory = async (req, res) => {
   }
 };
 
+const activateExpenseCategory = async (req, res) => {
+  try {
+    const category = await ExpenseCategory.findByIdAndUpdate(
+      req.params.id,
+      { status: 'active' },
+      { new: true }
+    );
+
+    if (!category) {
+      return res.status(404).json({ message: 'Category not found' });
+    }
+
+    return res.json({
+      message: 'Category activated successfully',
+      category,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid category ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   createExpenseCategory,
   getExpenseCategories,
@@ -189,4 +213,5 @@ module.exports = {
   updateExpenseCategory,
   deleteExpenseCategory,
   deactivateExpenseCategory,
+  activateExpenseCategory,
 };

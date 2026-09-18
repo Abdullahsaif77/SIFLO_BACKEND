@@ -362,15 +362,21 @@ const cancelPurchase = async (req, res) => {
 
     for (const item of purchase.items) {
       const inventory = await Inventory.findOneAndUpdate(
+        { product: item.product },
         {
-          product: item.product,
-          currentStock: { $gte: item.quantity },
+          $inc: { currentStock: item.quantity },
+          $set: {
+            costPrice: item.price, // ✅ CRITICAL FIX
+            lastMovementAt: new Date(),
+            lastRestockedAt: new Date(),
+          },
+          $setOnInsert: {
+            minimumStockLevel: 0,
+            maximumStockLevel: 0,
+            location: 'main-warehouse',
+          },
         },
-        {
-          $inc: { currentStock: -item.quantity },
-          $set: { lastMovementAt: new Date() },
-        },
-        { new: true }
+        { new: true, upsert: true, setDefaultsOnInsert: true }
       );
 
       if (!inventory) {

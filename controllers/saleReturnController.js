@@ -167,6 +167,9 @@ const createReturn = async (req, res) => {
       performedBy: req.user ? req.user._id : null,
     });
 
+    sale.status = 'returned';
+    await sale.save();
+
     // 6. Restock inventory (if restock true)
     if (restock) {
       for (const item of preparedItems) {

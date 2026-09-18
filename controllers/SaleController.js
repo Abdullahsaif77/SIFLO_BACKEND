@@ -37,7 +37,6 @@ const createSale = async (req, res) => {
         });
       }
 
-      // ✅ Fetch product for name + sku
       const product = await Product.findById(item.product);
       if (!product) {
         return res.status(404).json({
@@ -45,14 +44,10 @@ const createSale = async (req, res) => {
         });
       }
 
-      // ✅ Fetch cost price from Inventory
       const inv = await Inventory.findOne({ product: item.product });
       const costPrice = inv ? inv.costPrice : 0;
 
       const lineSubtotal = item.quantity * item.price - (item.discount || 0);
-      const lineCost = costPrice * item.quantity;
-      const lineProfit = lineSubtotal - lineCost;
-      const lineMargin = lineSubtotal > 0 ? (lineProfit / lineSubtotal) * 100 : 0;
 
       preparedItems.push({
         product: product._id,
@@ -63,13 +58,13 @@ const createSale = async (req, res) => {
         costPrice,
         discount: item.discount || 0,
         subtotal: lineSubtotal,
-        profit: Number(lineProfit.toFixed(2)),
-        profitMargin: Number(lineMargin.toFixed(2)),
+        profit: 0, // filled below after discount allocation
+        profitMargin: 0,
       });
     }
 
     // ─────────────────────────────────────────
-    // 2. Compute totals
+    // 2. Compute sale totals
     // ─────────────────────────────────────────
     const subtotal = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
     const totalCost = preparedItems.reduce((sum, i) => sum + i.costPrice * i.quantity, 0);
@@ -82,14 +77,33 @@ const createSale = async (req, res) => {
     }
 
     const grandTotal = subtotal - discountAmount + tax;
-
     const revenueAfterDiscount = subtotal - discountAmount;
-    const totalProfit = revenueAfterDiscount - totalCost;
+
+    // ─────────────────────────────────────────
+    // 3. Distribute discount proportionally to line profits
+    // ─────────────────────────────────────────
+    const discountRatio = subtotal > 0 ? revenueAfterDiscount / subtotal : 1;
+
+    for (const item of preparedItems) {
+      const discountedSubtotal = item.subtotal * discountRatio;
+      const lineCost = item.costPrice * item.quantity;
+      const lineProfit = discountedSubtotal - lineCost;
+      const lineMargin = discountedSubtotal > 0 ? (lineProfit / discountedSubtotal) * 100 : 0;
+
+      item.profit = Number(lineProfit.toFixed(2));
+      item.profitMargin = Number(lineMargin.toFixed(2));
+    }
+
+    // Sale-level profit = sum of adjusted line profits
+    const totalProfit = preparedItems.reduce((sum, i) => sum + i.profit, 0);
     const profitMargin =
       revenueAfterDiscount > 0
         ? Number(((totalProfit / revenueAfterDiscount) * 100).toFixed(2))
         : 0;
 
+    // ─────────────────────────────────────────
+    // 4. Validate paid amount
+    // ─────────────────────────────────────────
     if (paidAmount < 0 || paidAmount > grandTotal) {
       return res.status(400).json({
         message: 'Paid amount must be between 0 and grand total',
@@ -107,7 +121,7 @@ const createSale = async (req, res) => {
     else if (paidAmount < grandTotal) saleType = 'partial';
 
     // ─────────────────────────────────────────
-    // 3. Validate customer
+    // 5. Validate customer
     // ─────────────────────────────────────────
     let customer = null;
     if (customerId) {
@@ -124,7 +138,7 @@ const createSale = async (req, res) => {
     }
 
     // ─────────────────────────────────────────
-    // 4. Create sale
+    // 6. Create sale
     // ─────────────────────────────────────────
     const invoiceNumber = await getNextInvoiceNumber();
 
@@ -152,7 +166,7 @@ const createSale = async (req, res) => {
     });
 
     // ─────────────────────────────────────────
-    // 5. Decrease inventory + log movements
+    // 7. Decrease inventory + log movements
     // ─────────────────────────────────────────
     for (const item of preparedItems) {
       const inventory = await Inventory.findOneAndUpdate(
@@ -189,7 +203,7 @@ const createSale = async (req, res) => {
     }
 
     // ─────────────────────────────────────────
-    // 6. Update customer balance + ledger
+    // 8. Update customer balance + ledger
     // ─────────────────────────────────────────
     if (customer && remainingAmount > 0) {
       const newBalance = customer.currentBalance + remainingAmount;

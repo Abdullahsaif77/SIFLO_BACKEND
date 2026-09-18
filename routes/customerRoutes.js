@@ -31,13 +31,13 @@ router.get('/search', searchCustomers);
 // PAYMENTS (must be before /:customerId routes)
 // ─────────────────────────────────────────────
 router.post('/customer-payment/payment', authMiddleware, customerPayments);
-router.post('/customer-undo-payment/:paymentId/', authMiddleware, undoCustomerPayment);
-router.get('/payments-history:customerId', getCustomerPaymentHistory);
+router.post('/customer-undo-payment/:paymentId', authMiddleware, undoCustomerPayment);
+router.get('/payments-history/:customerId', getCustomerPaymentHistory);
 
 // ─────────────────────────────────────────────
 // LEDGER + REPORTS (must be before /get-customer/:id)
 // ─────────────────────────────────────────────
-router.get('/customer-ledger:customerId', getCustomerLedger);
+router.get('/customer-ledger/:customerId', getCustomerLedger);
 router.get('/customer-statement/:customerId', getCustomerStatement);
 router.get('/customer-outstanding/:customerId', getCustomerOutstanding);
 router.get('/customer-ledger-summary/:customerId', getCustomerLedgerSummary);

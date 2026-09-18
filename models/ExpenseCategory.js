@@ -5,7 +5,6 @@ const expenseCategorySchema = new mongoose.Schema(
     name: {
       type: String,
       required: [true, 'Category name is required'],
-      unique: true,
       trim: true,
       minlength: [2, 'Category name must be at least 2 characters'],
       maxlength: [80, 'Category name cannot exceed 80 characters'],

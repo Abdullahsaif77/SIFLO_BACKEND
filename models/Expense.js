@@ -5,7 +5,6 @@ const expenseSchema = new mongoose.Schema(
     expenseNumber: {
       type: String,
       required: true,
-      unique: true,
       trim: true,
       uppercase: true,
     },

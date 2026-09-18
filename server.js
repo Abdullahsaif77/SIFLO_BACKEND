@@ -10,6 +10,8 @@ const authRoutes = require('./routes/authRoutes');
 const brandRoutes = require('./routes/brandRoutes');
 const categoriesRoutes = require('./routes/CategoryRoutes');
 const customerRoutes = require('./routes/customerRoutes');
+const ExpenseCategoryRoutes = require('./routes/expenseCategoryRoutes');
+const ExpensesRoutes = require('./routes/expenseRoutes');
 const inventoryRoutes = require('./routes/inventoryRoutes');
 const ProductsRoutes = require('./routes/ProductRoutes');
 const purchaseReturnRoutes = require('./routes/purchaseReturnRoutes');
@@ -38,6 +40,8 @@ app.use('/api', purchaseRoutes);
 app.use('/api', purchaseReturnRoutes);
 app.use('/api', salesRoutes);
 app.use('/api', salesReturnsRoutes);
+app.use('/api', ExpensesRoutes);
+app.use('/api', ExpenseCategoryRoutes);
 
 app.listen(PORT, () => {
   console.log('Server is running ', PORT);
