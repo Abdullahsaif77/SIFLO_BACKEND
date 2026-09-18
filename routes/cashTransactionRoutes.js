@@ -13,14 +13,14 @@ const {
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
 // Specific routes first
-router.get('/', getTransactions);
-router.get('/search', searchTransactions);
-router.get('/summary', getCashSummary);
-router.get('/balance', getCashBalance);
-router.get('/session/:sessionId', getTransactionsBySession);
-router.get('/:id', getTransaction);
+router.get('/get-transactions', getTransactions);
+router.get('/search-transactions', searchTransactions);
+router.get('/summary-transactions', getCashSummary);
+router.get('/balance-transactions', getCashBalance);
+router.get('/session-transactions/:sessionId', getTransactionsBySession);
+router.get('/get-transaction/:id', getTransaction);
 
 // Actions
-router.post('/adjustment', authMiddleware, createAdjustment);
+router.post('/adjustment-transaction', authMiddleware, createAdjustment);
 
 module.exports = router;

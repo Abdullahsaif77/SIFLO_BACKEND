@@ -11,12 +11,12 @@ const {
   getProfitSummary,
 } = require('../controllers/profitController');
 
-router.get('/summary', getProfitSummary);
-router.get('/daily', getDailyProfit);
-router.get('/monthly', getMonthlyProfit);
-router.get('/yearly', getYearlyProfit);
-router.get('/product-wise', getProductWiseProfit);
-router.get('/sales-vs-profit', getSalesVsProfit);
-router.get('/expenses-vs-profit', getExpensesVsProfit);
+router.get('/profit-summary', getProfitSummary);
+router.get('/profit-daily', getDailyProfit);
+router.get('/profit-monthly', getMonthlyProfit);
+router.get('/profit-yearly', getYearlyProfit);
+router.get('/profit-product-wise', getProductWiseProfit);
+router.get('/profit-sales-vs-profit', getSalesVsProfit);
+router.get('/profit-expenses-vs-profit', getExpensesVsProfit);
 
 module.exports = router;

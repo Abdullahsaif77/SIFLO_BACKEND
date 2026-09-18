@@ -6,10 +6,10 @@ const { getBusinessInfo, upsertBusinessInfo } = require('../controllers/business
 const { authMiddleware } = require('../middlewares/authMiddleware');
 const validate = require('../middlewares/validate');
 
-router.get('/', getBusinessInfo);
+router.get('/get-businessInfo', getBusinessInfo);
 
 router.post(
-  '/',
+  '/create-businessInfo',
   authMiddleware,
   [body('name').notEmpty().withMessage('Business name is required')],
   validate,
@@ -17,7 +17,7 @@ router.post(
 );
 
 router.put(
-  '/',
+  '/update-businessInfo',
   authMiddleware,
   [body('name').notEmpty().withMessage('Business name is required')],
   validate,
