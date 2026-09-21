@@ -24,20 +24,20 @@ const {
 } = require('../controllers/supplierController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/getSuppliers', getSuppliers);
-router.get('/supplier/search', searchSuppliers);
+router.get('/getSuppliers', authMiddleware, getSuppliers);
+router.get('/supplier/search', authMiddleware, searchSuppliers);
 
 router.post('/supplier/payment', authMiddleware, supplierPayments);
 router.post('/payment/:paymentId/undo', authMiddleware, undoSupplierPayment);
 
-router.get('/:supplierId/purchases', getPurchaseHistory);
-router.get('/:supplierId/payments', getSupplierPaymentHistory);
-router.get('/:supplierId/returns', getReturns);
-router.get('/:supplierId/balance', getOutstandingBalance);
-router.get('/:supplierId/statement', getStatement);
-router.get('/:supplierId/ledger', getLedger);
+router.get('/:supplierId/purchases', authMiddleware, getPurchaseHistory);
+router.get('/:supplierId/payments', authMiddleware, getSupplierPaymentHistory);
+router.get('/:supplierId/returns', authMiddleware, getReturns);
+router.get('/:supplierId/balance', authMiddleware, getOutstandingBalance);
+router.get('/:supplierId/statement', authMiddleware, getStatement);
+router.get('/:supplierId/ledger', authMiddleware, getLedger);
 
-router.get('/get-supplier/:id', getSupplier);
+router.get('/get-supplier/:id', authMiddleware, getSupplier);
 
 router.post('/create-supplier', authMiddleware, createSupplier);
 router.put('/update-supplier/:id', authMiddleware, updateSupplier);
@@ -45,7 +45,7 @@ router.patch('/deactivate-supplier/:id/deactivate', authMiddleware, deactivateSu
 router.patch('/activate-supplier/:id/activate', authMiddleware, activateSupplier);
 router.delete('/delete-supplier/:id', authMiddleware, deleteSupplier);
 
-router.get('/:supplierId/ledger-summary', getSupplierLedgerSummary);
-router.get('/:supplierId/balance-history', getSupplierBalanceHistory);
+router.get('/:supplierId/ledger-summary', authMiddleware, getSupplierLedgerSummary);
+router.get('/:supplierId/balance-history', authMiddleware, getSupplierBalanceHistory);
 
 module.exports = router;

@@ -12,8 +12,8 @@ const {
 } = require('../controllers/expenseCategoryController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/get-expenseCategories', getExpenseCategories);
-router.get('/get-expenseCatgorey/:id', getExpenseCategory);
+router.get('/get-expenseCategories', authMiddleware, getExpenseCategories);
+router.get('/get-expenseCatgorey/:id', authMiddleware, getExpenseCategory);
 
 router.post('/create-expenseCategory', authMiddleware, createExpenseCategory);
 router.put('/update-expenseCategory/:id', authMiddleware, updateExpenseCategory);

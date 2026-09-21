@@ -7,9 +7,9 @@ const generatePdf = require('../utils/generatePdf');
 const paymentReceiptTemplate = require('../utils/templates/paymentReceiptTemplate');
 const refundReceiptTemplate = require('../utils/templates/refundReceiptTemplate');
 
-// Helper: compute balanceBefore
 async function getBalanceBefore(ledger, Model) {
   const prev = await Model.findOne({
+    owner: ledger.owner,
     party: ledger.customer || ledger.supplier,
     transactionDate: { $lt: ledger.transactionDate },
   }).sort('-transactionDate');
@@ -18,12 +18,12 @@ async function getBalanceBefore(ledger, Model) {
   return ledger.balanceAfter - (ledger.credit || 0) + (ledger.debit || 0);
 }
 
-// ─────────────────────────────────────────────
-// CUSTOMER PAYMENT RECEIPT
-// ─────────────────────────────────────────────
 const getCustomerPaymentReceipt = async (req, res) => {
   try {
-    const ledger = await CustomerLedger.findById(req.params.ledgerId)
+    const ledger = await CustomerLedger.findOne({
+      _id: req.params.ledgerId,
+      owner: req.user._id,
+    })
       .populate('customer', 'name phone email')
       .populate('performedBy', 'username');
 
@@ -35,12 +35,13 @@ const getCustomerPaymentReceipt = async (req, res) => {
       return res.status(400).json({ message: 'Not a payment entry' });
     }
 
-    const business = await BusinessInfo.findOne();
+    const business = await BusinessInfo.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(400).json({ message: 'Business info not set' });
     }
 
     const prevLedger = await CustomerLedger.findOne({
+      owner: req.user._id,
       customer: ledger.customer._id,
       transactionDate: { $lt: ledger.transactionDate },
     }).sort('-transactionDate');
@@ -73,12 +74,12 @@ const getCustomerPaymentReceipt = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SUPPLIER PAYMENT RECEIPT
-// ─────────────────────────────────────────────
 const getSupplierPaymentReceipt = async (req, res) => {
   try {
-    const ledger = await SupplierLedger.findById(req.params.ledgerId)
+    const ledger = await SupplierLedger.findOne({
+      _id: req.params.ledgerId,
+      owner: req.user._id,
+    })
       .populate('supplier', 'name phone email company')
       .populate('performedBy', 'username');
 
@@ -90,12 +91,13 @@ const getSupplierPaymentReceipt = async (req, res) => {
       return res.status(400).json({ message: 'Not a payment entry' });
     }
 
-    const business = await BusinessInfo.findOne();
+    const business = await BusinessInfo.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(400).json({ message: 'Business info not set' });
     }
 
     const prevLedger = await SupplierLedger.findOne({
+      owner: req.user._id,
       supplier: ledger.supplier._id,
       transactionDate: { $lt: ledger.transactionDate },
     }).sort('-transactionDate');
@@ -128,12 +130,12 @@ const getSupplierPaymentReceipt = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SALE REFUND RECEIPT
-// ─────────────────────────────────────────────
 const getSaleRefundReceipt = async (req, res) => {
   try {
-    const returnDoc = await SaleReturn.findById(req.params.returnId)
+    const returnDoc = await SaleReturn.findOne({
+      _id: req.params.returnId,
+      owner: req.user._id,
+    })
       .populate('customer', 'name phone')
       .populate('sale', 'invoiceNumber');
 
@@ -141,7 +143,7 @@ const getSaleRefundReceipt = async (req, res) => {
       return res.status(404).json({ message: 'Return not found' });
     }
 
-    const business = await BusinessInfo.findOne();
+    const business = await BusinessInfo.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(400).json({ message: 'Business info not set' });
     }
@@ -166,12 +168,12 @@ const getSaleRefundReceipt = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// PURCHASE REFUND RECEIPT
-// ─────────────────────────────────────────────
 const getPurchaseRefundReceipt = async (req, res) => {
   try {
-    const returnDoc = await PurchaseReturn.findById(req.params.returnId)
+    const returnDoc = await PurchaseReturn.findOne({
+      _id: req.params.returnId,
+      owner: req.user._id,
+    })
       .populate('supplier', 'name phone company')
       .populate('purchase', 'invoiceNumber');
 
@@ -179,7 +181,7 @@ const getPurchaseRefundReceipt = async (req, res) => {
       return res.status(404).json({ message: 'Return not found' });
     }
 
-    const business = await BusinessInfo.findOne();
+    const business = await BusinessInfo.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(400).json({ message: 'Business info not set' });
     }

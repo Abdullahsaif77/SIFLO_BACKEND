@@ -4,7 +4,10 @@ const generateSessionNumber = require('../utils/generateSessionNumber');
 
 const openSession = async (req, res) => {
   try {
-    const existingSession = await CashSession.findOne({ status: 'open' });
+    const existingSession = await CashSession.findOne({
+      owner: req.user._id,
+      status: 'open',
+    });
     if (existingSession) {
       return res.status(400).json({ message: 'Session already open' });
     }
@@ -12,7 +15,10 @@ const openSession = async (req, res) => {
     let openingCash = req.body?.openingCash;
 
     if (openingCash === undefined || openingCash === null || openingCash === '') {
-      const lastSession = await CashSession.findOne({ status: 'closed' }).sort('-sessionDate');
+      const lastSession = await CashSession.findOne({
+        owner: req.user._id,
+        status: 'closed',
+      }).sort('-sessionDate');
 
       if (lastSession) {
         openingCash =
@@ -34,6 +40,7 @@ const openSession = async (req, res) => {
     const sessionNumber = await generateSessionNumber(req.user._id);
 
     const session = await CashSession.create({
+      owner: req.user._id,
       sessionNumber,
       sessionDate: new Date(),
       openingCash,
@@ -43,6 +50,7 @@ const openSession = async (req, res) => {
     });
 
     await CashTransaction.create({
+      owner: req.user._id,
       type: 'opening',
       direction: 'in',
       amount: openingCash,
@@ -65,7 +73,7 @@ const getSessions = async (req, res) => {
   try {
     const { status, from, to, sort, page = 1, limit = 10 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
     if (status) query.status = status;
 
     if (from || to) {
@@ -108,7 +116,10 @@ const getSession = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const session = await CashSession.findById(id)
+    const session = await CashSession.findOne({
+      _id: id,
+      owner: req.user._id,
+    })
       .populate('openedBy', 'username email')
       .populate('closedBy', 'username email');
 
@@ -116,7 +127,10 @@ const getSession = async (req, res) => {
       return res.status(404).json({ message: 'Session not found' });
     }
 
-    const transactions = await CashTransaction.find({ session: session._id })
+    const transactions = await CashTransaction.find({
+      owner: req.user._id,
+      session: session._id,
+    })
       .populate('performedBy', 'username email')
       .sort('transactionDate');
 
@@ -136,10 +150,10 @@ const getSession = async (req, res) => {
 
 const getCurrentSession = async (req, res) => {
   try {
-    const session = await CashSession.findOne({ status: 'open' }).populate(
-      'openedBy',
-      'username email'
-    );
+    const session = await CashSession.findOne({
+      owner: req.user._id,
+      status: 'open',
+    }).populate('openedBy', 'username email');
 
     if (!session) {
       return res.status(404).json({ message: 'No open session found' });
@@ -158,7 +172,10 @@ const closeSession = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const session = await CashSession.findById(id);
+    const session = await CashSession.findOne({
+      _id: id,
+      owner: req.user._id,
+    });
     if (!session) {
       return res.status(404).json({ message: 'Session not found' });
     }
@@ -198,7 +215,10 @@ const reconcileSession = async (req, res) => {
       return res.status(400).json({ message: 'actualCash must be >= 0' });
     }
 
-    const session = await CashSession.findById(id);
+    const session = await CashSession.findOne({
+      _id: id,
+      owner: req.user._id,
+    });
     if (!session) {
       return res.status(404).json({ message: 'Session not found' });
     }
@@ -218,6 +238,7 @@ const reconcileSession = async (req, res) => {
     await session.save();
 
     await CashTransaction.create({
+      owner: req.user._id,
       type: 'closing',
       direction: difference >= 0 ? 'in' : 'out',
       amount: Math.abs(difference) || 0.0001,
@@ -259,6 +280,7 @@ const getDailyReport = async (req, res) => {
     }
 
     const session = await CashSession.findOne({
+      owner: req.user._id,
       sessionDate: { $gte: start, $lte: end },
     });
 
@@ -266,9 +288,10 @@ const getDailyReport = async (req, res) => {
       return res.status(404).json({ message: 'No session found for this date' });
     }
 
-    const transactions = await CashTransaction.find({ session: session._id }).sort(
-      'transactionDate'
-    );
+    const transactions = await CashTransaction.find({
+      owner: req.user._id,
+      session: session._id,
+    }).sort('transactionDate');
 
     const totals = {
       cashSales: 0,
@@ -311,19 +334,28 @@ const deleteSession = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const session = await CashSession.findById(id);
+    const session = await CashSession.findOne({
+      _id: id,
+      owner: req.user._id,
+    });
     if (!session) {
       return res.status(404).json({ message: 'Session not found' });
     }
 
-    const txCount = await CashTransaction.countDocuments({ session: session._id });
+    const txCount = await CashTransaction.countDocuments({
+      owner: req.user._id,
+      session: session._id,
+    });
     if (txCount > 0) {
       return res.status(400).json({
         message: `Cannot delete session — it has ${txCount} transactions`,
       });
     }
 
-    await CashSession.findByIdAndDelete(id);
+    await CashSession.findOneAndDelete({
+      _id: id,
+      owner: req.user._id,
+    });
 
     return res.status(200).json({ message: 'Session deleted successfully' });
   } catch (error) {

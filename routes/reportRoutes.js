@@ -27,39 +27,40 @@ const {
   getPayables,
   getCashFlow,
 } = require('../controllers/reportController');
+const { authMiddleware } = require('../middlewares/authMiddleware');
 
 // Dashboard
-router.get('/dashboard-reports', getDashboard);
+router.get('/dashboard-reports', authMiddleware, getDashboard);
 
 // Sales
-router.get('/sales-reports', getSalesByPeriod);
-router.get('/sales/daily-reports', getDailySales);
-router.get('/sales/weekly-reports', getWeeklySales);
-router.get('/sales/monthly-reports', getMonthlySales);
-router.get('/sales/yearly-reports', getYearlySales);
-router.get('/sales/product-wise-reports', getProductWiseSales);
-router.get('/sales/customer-wise-reports', getCustomerWiseSales);
-router.get('/sales/category-wise-reports', getCategoryWiseSales);
+router.get('/sales-reports', authMiddleware, getSalesByPeriod);
+router.get('/sales/daily-reports', authMiddleware, getDailySales);
+router.get('/sales/weekly-reports', authMiddleware, getWeeklySales);
+router.get('/sales/monthly-reports', authMiddleware, getMonthlySales);
+router.get('/sales/yearly-reports', authMiddleware, getYearlySales);
+router.get('/sales/product-wise-reports', authMiddleware, getProductWiseSales);
+router.get('/sales/customer-wise-reports', authMiddleware, getCustomerWiseSales);
+router.get('/sales/category-wise-reports', authMiddleware, getCategoryWiseSales);
 
 // Purchases
-router.get('/purchases-reports', getPurchasesByPeriod);
-router.get('/purchases/daily-reports', getDailyPurchases);
-router.get('/purchases/monthly-reports', getMonthlyPurchases);
-router.get('/purchases/supplier-wise-reports', getSupplierWisePurchases);
-router.get('/purchases/product-wise-reports', getProductWisePurchases);
+router.get('/purchases-reports', authMiddleware, getPurchasesByPeriod);
+router.get('/purchases/daily-reports', authMiddleware, getDailyPurchases);
+router.get('/purchases/monthly-reports', authMiddleware, getMonthlyPurchases);
+router.get('/purchases/supplier-wise-reports', authMiddleware, getSupplierWisePurchases);
+router.get('/purchases/product-wise-reports', authMiddleware, getProductWisePurchases);
 
 // Inventory
-router.get('/inventory/current-reports', getCurrentInventory);
-router.get('/inventory/value-reports', getInventoryValue);
-router.get('/inventory/low-stock-reports', getLowStockProducts);
-router.get('/inventory/out-of-stock-reports', getOutOfStockProducts);
-router.get('/inventory/movements-reports', getStockMovements);
+router.get('/inventory/current-reports', authMiddleware, getCurrentInventory);
+router.get('/inventory/value-reports', authMiddleware, getInventoryValue);
+router.get('/inventory/low-stock-reports', authMiddleware, getLowStockProducts);
+router.get('/inventory/out-of-stock-reports', authMiddleware, getOutOfStockProducts);
+router.get('/inventory/movements-reports', authMiddleware, getStockMovements);
 
 // Financial
-router.get('/financial/profit-reports', getProfitReport);
-router.get('/financial/expenses-reports', getExpenseReport);
-router.get('/financial/receivables-reports', getReceivables);
-router.get('/financial/payables-reports', getPayables);
-router.get('/financial/cash-flow-reports', getCashFlow);
+router.get('/financial/profit-reports', authMiddleware, getProfitReport);
+router.get('/financial/expenses-reports', authMiddleware, getExpenseReport);
+router.get('/financial/receivables-reports', authMiddleware, getReceivables);
+router.get('/financial/payables-reports', authMiddleware, getPayables);
+router.get('/financial/cash-flow-reports', authMiddleware, getCashFlow);
 
 module.exports = router;

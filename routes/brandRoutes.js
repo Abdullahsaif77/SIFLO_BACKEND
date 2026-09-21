@@ -1,4 +1,4 @@
-const express = require("express");
+const express = require('express');
 const router = express.Router();
 
 const {
@@ -7,15 +7,14 @@ const {
   getBrand,
   updateBrand,
   deleteBrand,
-} = require("../controllers/brandsControllers")
+} = require('../controllers/brandsControllers');
+const { authMiddleware } = require('../middlewares/authMiddleware');
 
-const { authMiddleware } = require("../middlewares/authMiddleware");
+router.get('/get-brands', authMiddleware, getBrands);
+router.get('/get-brand/:id', authMiddleware, getBrand);
 
-router.get("/get-brands", getBrands);
-router.get("/get-brand/:id", getBrand);
-
-router.post("/create-brand", authMiddleware, createBrand);
-router.put("/update-brand/:id", authMiddleware, updateBrand);
-router.delete("/delete-brand/:id", authMiddleware, deleteBrand);
+router.post('/create-brand', authMiddleware, createBrand);
+router.put('/update-brand/:id', authMiddleware, updateBrand);
+router.delete('/delete-brand/:id', authMiddleware, deleteBrand);
 
 module.exports = router;

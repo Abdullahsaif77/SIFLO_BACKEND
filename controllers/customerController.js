@@ -2,9 +2,6 @@ const Customer = require('../models/Customer');
 const CustomerLedger = require('../models/CustomerLedger');
 const getNextPaymentNumber = require('../utils/getNextPaymentNumber');
 
-// ─────────────────────────────────────────────
-// CREATE CUSTOMER
-// ─────────────────────────────────────────────
 const createCustomer = async (req, res) => {
   try {
     const { name, phone, email, address, notes, openingBalance, creditLimit, customerType } =
@@ -62,9 +59,6 @@ const createCustomer = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET CUSTOMERS
-// ─────────────────────────────────────────────
 const getCustomers = async (req, res) => {
   try {
     const { search, status, customerType, sort, page = 1, limit = 10 } = req.query;
@@ -107,9 +101,6 @@ const getCustomers = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET SINGLE CUSTOMER
-// ─────────────────────────────────────────────
 const getCustomer = async (req, res) => {
   try {
     const customer = await Customer.findOne({
@@ -130,9 +121,6 @@ const getCustomer = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// UPDATE CUSTOMER
-// ─────────────────────────────────────────────
 const updateCustomer = async (req, res) => {
   try {
     const { name, phone, email, address, notes, creditLimit, customerType, openingBalance } =
@@ -177,9 +165,6 @@ const updateCustomer = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DELETE CUSTOMER
-// ─────────────────────────────────────────────
 const deleteCustomer = async (req, res) => {
   try {
     const deletedCustomer = await Customer.findOneAndDelete({
@@ -203,9 +188,6 @@ const deleteCustomer = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DEACTIVATE / ACTIVATE
-// ─────────────────────────────────────────────
 const deactivateCustomer = async (req, res) => {
   try {
     const customer = await Customer.findOneAndUpdate(
@@ -248,9 +230,6 @@ const activateCustomer = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SEARCH CUSTOMERS
-// ─────────────────────────────────────────────
 const searchCustomers = async (req, res) => {
   try {
     const { q } = req.query;
@@ -274,9 +253,6 @@ const searchCustomers = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// RECEIVE PAYMENT
-// ─────────────────────────────────────────────
 const customerPayments = async (req, res) => {
   try {
     const {
@@ -315,7 +291,6 @@ const customerPayments = async (req, res) => {
     customer.lastTransactionAt = new Date();
     await customer.save();
 
-    // ✅ Generate proper payment number
     const paymentNumber = reference || (await getNextPaymentNumber(req.user._id));
 
     const ledgerEntry = await CustomerLedger.create({
@@ -348,9 +323,6 @@ const customerPayments = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// UNDO PAYMENT
-// ─────────────────────────────────────────────
 const undoCustomerPayment = async (req, res) => {
   try {
     const paymentId = req.params.paymentId;
@@ -406,9 +378,6 @@ const undoCustomerPayment = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// PAYMENT HISTORY
-// ─────────────────────────────────────────────
 const getCustomerPaymentHistory = async (req, res) => {
   try {
     const { customerId } = req.params;
@@ -457,9 +426,6 @@ const getCustomerPaymentHistory = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CUSTOMER LEDGER
-// ─────────────────────────────────────────────
 const getCustomerLedger = async (req, res) => {
   try {
     const { customerId } = req.params;
@@ -520,9 +486,6 @@ const getCustomerLedger = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CUSTOMER STATEMENT
-// ─────────────────────────────────────────────
 const getCustomerStatement = async (req, res) => {
   try {
     const { customerId } = req.params;
@@ -585,9 +548,6 @@ const getCustomerStatement = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CUSTOMER OUTSTANDING BALANCE
-// ─────────────────────────────────────────────
 const getCustomerOutstanding = async (req, res) => {
   try {
     const { customerId } = req.params;
@@ -618,9 +578,6 @@ const getCustomerOutstanding = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CUSTOMER LEDGER SUMMARY
-// ─────────────────────────────────────────────
 const getCustomerLedgerSummary = async (req, res) => {
   try {
     const { customerId } = req.params;
@@ -698,9 +655,6 @@ const getCustomerLedgerSummary = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CUSTOMER BALANCE HISTORY
-// ─────────────────────────────────────────────
 const getCustomerBalanceHistory = async (req, res) => {
   try {
     const { customerId } = req.params;

@@ -1,6 +1,5 @@
 const Brand = require('../models/brand');
 
-// CREATE BRAND
 const createBrand = async (req, res) => {
   try {
     const { name, description, logo } = req.body;
@@ -9,7 +8,10 @@ const createBrand = async (req, res) => {
       return res.status(400).json({ message: 'Name is required' });
     }
 
-    const existingBrand = await Brand.findOne({ name });
+    const existingBrand = await Brand.findOne({
+      owner: req.user._id,
+      name,
+    });
     if (existingBrand) {
       return res.status(400).json({ message: 'Brand already exists' });
     }
@@ -33,13 +35,11 @@ const createBrand = async (req, res) => {
   }
 };
 
-// LIST + SEARCH BRANDS
-
 const getBrands = async (req, res) => {
   try {
     const { search, status, sort, page = 1, limit = 10 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (search) {
       query.$or = [
@@ -77,11 +77,12 @@ const getBrands = async (req, res) => {
   }
 };
 
-// GET SINGLE BRAND
-
 const getBrand = async (req, res) => {
   try {
-    const brand = await Brand.findById(req.params.id);
+    const brand = await Brand.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!brand) {
       return res.status(404).json({ message: 'Brand not found' });
@@ -96,7 +97,6 @@ const getBrand = async (req, res) => {
   }
 };
 
-// UPDATE BRAND
 const updateBrand = async (req, res) => {
   try {
     const { name, description, logo } = req.body;
@@ -110,10 +110,11 @@ const updateBrand = async (req, res) => {
       return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updatedBrand = await Brand.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
-      runValidators: true,
-    });
+    const updatedBrand = await Brand.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
+      updateData,
+      { new: true, runValidators: true }
+    );
 
     if (!updatedBrand) {
       return res.status(404).json({ message: 'Brand not found' });
@@ -134,10 +135,12 @@ const updateBrand = async (req, res) => {
   }
 };
 
-// DELETE BRAND (hard delete)
 const deleteBrand = async (req, res) => {
   try {
-    const deletedBrand = await Brand.findByIdAndDelete(req.params.id);
+    const deletedBrand = await Brand.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!deletedBrand) {
       return res.status(404).json({ message: 'Brand not found' });

@@ -1,8 +1,5 @@
 const ExpenseCategory = require('../models/ExpenseCategory');
 
-// ─────────────────────────────────────────────
-// CREATE CATEGORY
-// ─────────────────────────────────────────────
 const createExpenseCategory = async (req, res) => {
   try {
     const { name, description } = req.body;
@@ -11,12 +8,19 @@ const createExpenseCategory = async (req, res) => {
       return res.status(400).json({ message: 'Name is required' });
     }
 
-    const existing = await ExpenseCategory.findOne({ name });
+    const existing = await ExpenseCategory.findOne({
+      owner: req.user._id,
+      name,
+    });
     if (existing) {
       return res.status(409).json({ message: 'Category already exists' });
     }
 
-    const category = await ExpenseCategory.create({ name, description });
+    const category = await ExpenseCategory.create({
+      owner: req.user._id,
+      name,
+      description,
+    });
 
     return res.status(201).json({
       message: 'Category created successfully',
@@ -30,14 +34,11 @@ const createExpenseCategory = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// LIST CATEGORIES
-// ─────────────────────────────────────────────
 const getExpenseCategories = async (req, res) => {
   try {
     const { search, status, sort, page = 1, limit = 50 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (search) {
       query.$or = [
@@ -73,12 +74,12 @@ const getExpenseCategories = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET SINGLE CATEGORY
-// ─────────────────────────────────────────────
 const getExpenseCategory = async (req, res) => {
   try {
-    const category = await ExpenseCategory.findById(req.params.id);
+    const category = await ExpenseCategory.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!category) {
       return res.status(404).json({ message: 'Category not found' });
@@ -93,9 +94,6 @@ const getExpenseCategory = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// UPDATE CATEGORY
-// ─────────────────────────────────────────────
 const updateExpenseCategory = async (req, res) => {
   try {
     const { name, description } = req.body;
@@ -108,10 +106,14 @@ const updateExpenseCategory = async (req, res) => {
       return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const category = await ExpenseCategory.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
-      runValidators: true,
-    });
+    const category = await ExpenseCategory.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
+      updateData,
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     if (!category) {
       return res.status(404).json({ message: 'Category not found' });
@@ -132,12 +134,12 @@ const updateExpenseCategory = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DELETE CATEGORY (hard)
-// ─────────────────────────────────────────────
 const deleteExpenseCategory = async (req, res) => {
   try {
-    const category = await ExpenseCategory.findByIdAndDelete(req.params.id);
+    const category = await ExpenseCategory.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!category) {
       return res.status(404).json({ message: 'Category not found' });
@@ -155,13 +157,10 @@ const deleteExpenseCategory = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DEACTIVATE CATEGORY (soft)
-// ─────────────────────────────────────────────
 const deactivateExpenseCategory = async (req, res) => {
   try {
-    const category = await ExpenseCategory.findByIdAndUpdate(
-      req.params.id,
+    const category = await ExpenseCategory.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'inactive' },
       { new: true }
     );
@@ -184,8 +183,8 @@ const deactivateExpenseCategory = async (req, res) => {
 
 const activateExpenseCategory = async (req, res) => {
   try {
-    const category = await ExpenseCategory.findByIdAndUpdate(
-      req.params.id,
+    const category = await ExpenseCategory.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'active' },
       { new: true }
     );

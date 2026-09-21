@@ -17,23 +17,24 @@ const {
   getSalesChart,
   getProfitChart,
 } = require('../controllers/dashboardController');
+const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/', getDashboard);
+router.get('/', authMiddleware, getDashboard);
 
-router.get('/today-sales', getTodaySales);
-router.get('/today-purchases', getTodayPurchases);
-router.get('/today-expenses', getTodayExpenses);
-router.get('/today-profit', getTodayProfit);
-router.get('/inventory-value', getInventoryValue);
-router.get('/receivables', getReceivables);
-router.get('/payables', getPayables);
-router.get('/cash-balance', getCashBalance);
-router.get('/low-stock', getLowStockProducts);
-router.get('/recent-sales', getRecentSales);
-router.get('/recent-purchases', getRecentPurchases);
+router.get('/today-sales', authMiddleware, getTodaySales);
+router.get('/today-purchases', authMiddleware, getTodayPurchases);
+router.get('/today-expenses', authMiddleware, getTodayExpenses);
+router.get('/today-profit', authMiddleware, getTodayProfit);
+router.get('/inventory-value', authMiddleware, getInventoryValue);
+router.get('/receivables', authMiddleware, getReceivables);
+router.get('/payables', authMiddleware, getPayables);
+router.get('/cash-balance', authMiddleware, getCashBalance);
+router.get('/low-stock', authMiddleware, getLowStockProducts);
+router.get('/recent-sales', authMiddleware, getRecentSales);
+router.get('/recent-purchases', authMiddleware, getRecentPurchases);
 
 // Chart data
-router.get('/sales-chart', getSalesChart);
-router.get('/profit-chart', getProfitChart);
+router.get('/sales-chart', authMiddleware, getSalesChart);
+router.get('/profit-chart', authMiddleware, getProfitChart);
 
 module.exports = router;

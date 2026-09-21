@@ -8,9 +8,6 @@ const Supplier = require('../models/Supplier');
 const SupplierLedger = require('../models/SupplierLedger');
 const getNextPurchaseReturnNumber = require('../utils/getNextPurchaseReturnNumber');
 
-// ─────────────────────────────────────────────
-// CREATE RETURN TO SUPPLIER
-// ─────────────────────────────────────────────
 const createPurchaseReturn = async (req, res) => {
   try {
     const {
@@ -30,7 +27,10 @@ const createPurchaseReturn = async (req, res) => {
       return res.status(400).json({ message: 'At least one item is required' });
     }
 
-    const purchase = await Purchase.findById(purchaseId);
+    const purchase = await Purchase.findOne({
+      _id: purchaseId,
+      owner: req.user._id,
+    });
     if (!purchase) {
       return res.status(404).json({ message: 'Purchase not found' });
     }
@@ -39,8 +39,8 @@ const createPurchaseReturn = async (req, res) => {
       return res.status(400).json({ message: 'Cannot return items from a cancelled purchase' });
     }
 
-    // 1. Compute already-returned quantities per product
     const priorReturns = await PurchaseReturn.find({
+      owner: req.user._id,
       purchase: purchaseId,
       status: 'completed',
     });
@@ -53,7 +53,6 @@ const createPurchaseReturn = async (req, res) => {
       }
     }
 
-    // 2. Prepare items + validate
     const preparedItems = [];
 
     for (const item of items) {
@@ -96,24 +95,20 @@ const createPurchaseReturn = async (req, res) => {
 
     const totalReturnAmount = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
 
-    // 3. Split credit vs cash
     let creditAdjustment = 0;
     let cashRefundReceived = 0;
 
     if (purchase.remainingAmount > 0) {
-      // You still owe supplier — reduce what you owe first
       creditAdjustment = Math.min(totalReturnAmount, purchase.remainingAmount);
       cashRefundReceived = totalReturnAmount - creditAdjustment;
     } else {
-      // Fully paid — supplier owes you cash
       cashRefundReceived = totalReturnAmount;
     }
 
-    // 4. Generate return number
     const returnNumber = await getNextPurchaseReturnNumber(req.user._id);
 
-    // 5. Create PurchaseReturn document
     const purchaseReturn = await PurchaseReturn.create({
+      owner: req.user._id,
       returnNumber,
       purchase: purchase._id,
       invoiceNumber: purchase.invoiceNumber,
@@ -131,12 +126,10 @@ const createPurchaseReturn = async (req, res) => {
       performedBy: req.user ? req.user._id : null,
     });
 
-    // 6. Inventory: decrease if restock is false (goods leave warehouse)
-    //    OR increase if restock is true (goods go back to stock)
     if (!restock) {
       for (const item of preparedItems) {
         const inventory = await Inventory.findOneAndUpdate(
-          { product: item.product, currentStock: { $gte: item.quantity } },
+          { owner: req.user._id, product: item.product, currentStock: { $gte: item.quantity } },
           {
             $inc: { currentStock: -item.quantity },
             $set: { lastMovementAt: new Date() },
@@ -151,6 +144,7 @@ const createPurchaseReturn = async (req, res) => {
         }
 
         await StockMovement.create({
+          owner: req.user._id,
           product: item.product,
           type: 'decrease',
           quantity: item.quantity,
@@ -164,10 +158,9 @@ const createPurchaseReturn = async (req, res) => {
         });
       }
     } else {
-      // Goods came back into inventory (e.g., wrong item was returned to us)
       for (const item of preparedItems) {
         const inventory = await Inventory.findOneAndUpdate(
-          { product: item.product },
+          { owner: req.user._id, product: item.product },
           {
             $inc: { currentStock: item.quantity },
             $set: { lastMovementAt: new Date() },
@@ -177,6 +170,7 @@ const createPurchaseReturn = async (req, res) => {
 
         if (inventory) {
           await StockMovement.create({
+            owner: req.user._id,
             product: item.product,
             type: 'increase',
             quantity: item.quantity,
@@ -192,9 +186,11 @@ const createPurchaseReturn = async (req, res) => {
       }
     }
 
-    // 7. Adjust supplier balance (credit adjustment reduces what you owe)
     if (creditAdjustment > 0) {
-      const supplier = await Supplier.findById(purchase.supplier);
+      const supplier = await Supplier.findOne({
+        _id: purchase.supplier,
+        owner: req.user._id,
+      });
 
       if (supplier) {
         const newBalance = supplier.currentBalance - creditAdjustment;
@@ -204,6 +200,7 @@ const createPurchaseReturn = async (req, res) => {
         await supplier.save();
 
         await SupplierLedger.create({
+          owner: req.user._id,
           supplier: supplier._id,
           type: 'return',
           debit: creditAdjustment,
@@ -218,10 +215,14 @@ const createPurchaseReturn = async (req, res) => {
     }
 
     if (cashRefundReceived > 0 && refundMethod === 'cash') {
-      const openSession = await CashSession.findOne({ status: 'open' });
+      const openSession = await CashSession.findOne({
+        owner: req.user._id,
+        status: 'open',
+      });
       if (openSession) {
         const newBalance = openSession.expectedCash + cashRefundReceived;
         await CashTransaction.create({
+          owner: req.user._id,
           type: 'adjustment_in',
           direction: 'in',
           amount: cashRefundReceived,
@@ -257,9 +258,6 @@ const createPurchaseReturn = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET PURCHASE RETURNS (list + filter + paginate)
-// ─────────────────────────────────────────────
 const getPurchaseReturns = async (req, res) => {
   try {
     const {
@@ -274,7 +272,7 @@ const getPurchaseReturns = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
     if (purchase) query.purchase = purchase;
     if (supplier) query.supplier = supplier;
     if (status) query.status = status;
@@ -320,12 +318,12 @@ const getPurchaseReturns = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET SINGLE PURCHASE RETURN
-// ─────────────────────────────────────────────
 const getPurchaseReturn = async (req, res) => {
   try {
-    const purchaseReturn = await PurchaseReturn.findById(req.params.id)
+    const purchaseReturn = await PurchaseReturn.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    })
       .populate('purchase', 'invoiceNumber grandTotal paidAmount remainingAmount createdAt')
       .populate('supplier', 'name phone email address company')
       .populate('performedBy', 'username email');
@@ -343,9 +341,6 @@ const getPurchaseReturn = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SEARCH PURCHASE RETURNS
-// ─────────────────────────────────────────────
 const searchPurchaseReturns = async (req, res) => {
   try {
     const { q } = req.query;
@@ -355,6 +350,7 @@ const searchPurchaseReturns = async (req, res) => {
     }
 
     const returns = await PurchaseReturn.find({
+      owner: req.user._id,
       $or: [
         { returnNumber: { $regex: q, $options: 'i' } },
         { invoiceNumber: { $regex: q, $options: 'i' } },
@@ -376,14 +372,14 @@ const searchPurchaseReturns = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CANCEL PURCHASE RETURN
-// ─────────────────────────────────────────────
 const cancelPurchaseReturn = async (req, res) => {
   try {
     const { reason = '' } = req.body;
 
-    const purchaseReturn = await PurchaseReturn.findById(req.params.id);
+    const purchaseReturn = await PurchaseReturn.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
     if (!purchaseReturn) {
       return res.status(404).json({ message: 'Purchase return not found' });
     }
@@ -394,12 +390,10 @@ const cancelPurchaseReturn = async (req, res) => {
       });
     }
 
-    // Reverse inventory effect
     if (purchaseReturn.restock) {
-      // We had increased inventory — decrease it
       for (const item of purchaseReturn.items) {
         const inventory = await Inventory.findOneAndUpdate(
-          { product: item.product, currentStock: { $gte: item.quantity } },
+          { owner: req.user._id, product: item.product, currentStock: { $gte: item.quantity } },
           {
             $inc: { currentStock: -item.quantity },
             $set: { lastMovementAt: new Date() },
@@ -414,6 +408,7 @@ const cancelPurchaseReturn = async (req, res) => {
         }
 
         await StockMovement.create({
+          owner: req.user._id,
           product: item.product,
           type: 'decrease',
           quantity: item.quantity,
@@ -427,10 +422,9 @@ const cancelPurchaseReturn = async (req, res) => {
         });
       }
     } else {
-      // We had decreased inventory — increase it back
       for (const item of purchaseReturn.items) {
         const inventory = await Inventory.findOneAndUpdate(
-          { product: item.product },
+          { owner: req.user._id, product: item.product },
           {
             $inc: { currentStock: item.quantity },
             $set: { lastMovementAt: new Date() },
@@ -440,6 +434,7 @@ const cancelPurchaseReturn = async (req, res) => {
 
         if (inventory) {
           await StockMovement.create({
+            owner: req.user._id,
             product: item.product,
             type: 'increase',
             quantity: item.quantity,
@@ -455,9 +450,11 @@ const cancelPurchaseReturn = async (req, res) => {
       }
     }
 
-    // Reverse supplier balance
     if (purchaseReturn.creditAdjustment > 0) {
-      const supplier = await Supplier.findById(purchaseReturn.supplier);
+      const supplier = await Supplier.findOne({
+        _id: purchaseReturn.supplier,
+        owner: req.user._id,
+      });
 
       if (supplier) {
         const newBalance = supplier.currentBalance + purchaseReturn.creditAdjustment;
@@ -467,6 +464,7 @@ const cancelPurchaseReturn = async (req, res) => {
         await supplier.save();
 
         await SupplierLedger.create({
+          owner: req.user._id,
           supplier: supplier._id,
           type: 'adjustment',
           debit: 0,
@@ -480,14 +478,17 @@ const cancelPurchaseReturn = async (req, res) => {
       }
     }
 
-    // Reverse cash refund received
     if (purchaseReturn.cashRefundReceived > 0 && purchaseReturn.refundMethod === 'cash') {
-      const openSession = await CashSession.findOne({ status: 'open' });
+      const openSession = await CashSession.findOne({
+        owner: req.user._id,
+        status: 'open',
+      });
       if (openSession) {
         const newBalance = openSession.expectedCash - purchaseReturn.cashRefundReceived;
 
         if (newBalance >= 0) {
           await CashTransaction.create({
+            owner: req.user._id,
             type: 'adjustment_out',
             direction: 'out',
             amount: purchaseReturn.cashRefundReceived,
@@ -523,19 +524,22 @@ const cancelPurchaseReturn = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET RETURNS FOR A PURCHASE
-// ─────────────────────────────────────────────
 const getReturnsByPurchase = async (req, res) => {
   try {
     const { purchaseId } = req.params;
 
-    const purchase = await Purchase.findById(purchaseId);
+    const purchase = await Purchase.findOne({
+      _id: purchaseId,
+      owner: req.user._id,
+    });
     if (!purchase) {
       return res.status(404).json({ message: 'Purchase not found' });
     }
 
-    const returns = await PurchaseReturn.find({ purchase: purchaseId })
+    const returns = await PurchaseReturn.find({
+      owner: req.user._id,
+      purchase: purchaseId,
+    })
       .sort('-createdAt')
       .populate('performedBy', 'username');
 

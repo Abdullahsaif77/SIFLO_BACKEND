@@ -27,12 +27,14 @@ const createPurchase = async (req, res) => {
       return res.status(400).json({ message: 'At least one item is required' });
     }
 
-    const supplier = await Supplier.findById(supplierId);
+    const supplier = await Supplier.findOne({
+      _id: supplierId,
+      owner: req.user._id,
+    });
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
     }
 
-    // ✅ Prepare items — fetch name + sku from Product
     const preparedItems = [];
 
     for (const item of items) {
@@ -42,7 +44,10 @@ const createPurchase = async (req, res) => {
         });
       }
 
-      const product = await Product.findById(item.product);
+      const product = await Product.findOne({
+        _id: item.product,
+        owner: req.user._id,
+      });
       if (!product) {
         return res.status(404).json({
           message: `Product not found: ${item.product}`,
@@ -92,6 +97,7 @@ const createPurchase = async (req, res) => {
     const invoiceNumber = await getNextPurchaseNumber(req.user._id);
 
     const purchase = await Purchase.create({
+      owner: req.user._id,
       invoiceNumber,
       supplier: supplier._id,
       supplierName: supplier.name,
@@ -111,17 +117,16 @@ const createPurchase = async (req, res) => {
       createdBy: req.user ? req.user._id : null,
     });
 
-    // Increase inventory + log movement
     for (const item of preparedItems) {
       const inventory = await Inventory.findOneAndUpdate(
-        { product: item.product },
+        { owner: req.user._id, product: item.product },
         {
           $inc: { currentStock: item.quantity },
           $set: { lastMovementAt: new Date(), lastRestockedAt: new Date() },
           $setOnInsert: {
             minimumStockLevel: 0,
             maximumStockLevel: 0,
-            costPrice: item.price, // ✅ set cost on first creation
+            costPrice: item.price,
             location: 'main-warehouse',
           },
         },
@@ -130,6 +135,7 @@ const createPurchase = async (req, res) => {
 
       if (inventory) {
         await StockMovement.create({
+          owner: req.user._id,
           product: item.product,
           type: 'increase',
           quantity: item.quantity,
@@ -144,16 +150,19 @@ const createPurchase = async (req, res) => {
       }
     }
 
-    // Update supplier balance + ledger
     if (remainingAmount > 0) {
       const newBalance = supplier.currentBalance + remainingAmount;
 
-      await Supplier.findByIdAndUpdate(supplier._id, {
-        currentBalance: newBalance,
-        lastTransactionAt: new Date(),
-      });
+      await Supplier.findOneAndUpdate(
+        { _id: supplier._id, owner: req.user._id },
+        {
+          currentBalance: newBalance,
+          lastTransactionAt: new Date(),
+        }
+      );
 
       await SupplierLedger.create({
+        owner: req.user._id,
         supplier: supplier._id,
         type: 'purchase',
         debit: paidAmount,
@@ -193,7 +202,7 @@ const getPurchases = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (supplier) query.supplier = supplier;
     if (paymentStatus) query.paymentStatus = paymentStatus;
@@ -238,7 +247,10 @@ const getPurchases = async (req, res) => {
 
 const getPurchase = async (req, res) => {
   try {
-    const purchase = await Purchase.findById(req.params.id)
+    const purchase = await Purchase.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    })
       .populate('supplier', 'name phone email address company')
       .populate('createdBy', 'username email')
       .populate('items.product', 'name sku');
@@ -265,6 +277,7 @@ const searchPurchases = async (req, res) => {
     }
 
     const purchases = await Purchase.find({
+      owner: req.user._id,
       $or: [
         { invoiceNumber: { $regex: q, $options: 'i' } },
         { supplierName: { $regex: q, $options: 'i' } },
@@ -299,7 +312,7 @@ const filterPurchases = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (paymentStatus) query.paymentStatus = paymentStatus;
     if (purchaseType) query.purchaseType = purchaseType;
@@ -349,7 +362,10 @@ const cancelPurchase = async (req, res) => {
   try {
     const { reason = '' } = req.body;
 
-    const purchase = await Purchase.findById(req.params.id);
+    const purchase = await Purchase.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
     if (!purchase) {
       return res.status(404).json({ message: 'Purchase not found' });
     }
@@ -362,11 +378,11 @@ const cancelPurchase = async (req, res) => {
 
     for (const item of purchase.items) {
       const inventory = await Inventory.findOneAndUpdate(
-        { product: item.product },
+        { owner: req.user._id, product: item.product },
         {
           $inc: { currentStock: item.quantity },
           $set: {
-            costPrice: item.price, // ✅ CRITICAL FIX
+            costPrice: item.price,
             lastMovementAt: new Date(),
             lastRestockedAt: new Date(),
           },
@@ -386,6 +402,7 @@ const cancelPurchase = async (req, res) => {
       }
 
       await StockMovement.create({
+        owner: req.user._id,
         product: item.product,
         type: 'decrease',
         quantity: item.quantity,
@@ -400,17 +417,24 @@ const cancelPurchase = async (req, res) => {
     }
 
     if (purchase.remainingAmount > 0) {
-      const supplier = await Supplier.findById(purchase.supplier);
+      const supplier = await Supplier.findOne({
+        _id: purchase.supplier,
+        owner: req.user._id,
+      });
 
       if (supplier) {
         const newBalance = supplier.currentBalance - purchase.remainingAmount;
 
-        await Supplier.findByIdAndUpdate(supplier._id, {
-          currentBalance: newBalance,
-          lastTransactionAt: new Date(),
-        });
+        await Supplier.findOneAndUpdate(
+          { _id: supplier._id, owner: req.user._id },
+          {
+            currentBalance: newBalance,
+            lastTransactionAt: new Date(),
+          }
+        );
 
         await SupplierLedger.create({
+          owner: req.user._id,
           supplier: supplier._id,
           type: 'return',
           debit: purchase.grandTotal,

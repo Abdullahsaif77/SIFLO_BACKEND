@@ -6,10 +6,6 @@ const mongoose = require('mongoose');
 const BackupLog = require('../models/BackupLog');
 const { COLLECTIONS, mergeCollection } = require('../utils/exportImport');
 
-// ─────────────────────────────────────────────
-// EXPORT ALL — download JSON of all data
-// GET /api/backup/export
-// ─────────────────────────────────────────────
 const exportAll = async (req, res) => {
   const log = await BackupLog.create({
     type: 'export',
@@ -26,11 +22,10 @@ const exportAll = async (req, res) => {
     for (const name of COLLECTIONS) {
       try {
         const Model = mongoose.model(name);
-        const docs = await Model.find().lean();
+        const docs = await Model.find({ owner: req.user._id }).lean();
         data[name] = docs;
         counts[name] = docs.length;
       } catch (err) {
-        // Model doesn't exist — skip silently
         data[name] = [];
         counts[name] = 0;
       }
@@ -48,7 +43,6 @@ const exportAll = async (req, res) => {
     const filename = `siflo-backup-${new Date().toISOString().split('T')[0]}.json`;
     const sizeBytes = Buffer.byteLength(json, 'utf8');
 
-    // Update log
     log.filename = filename;
     log.sizeBytes = sizeBytes;
     log.counts = counts;
@@ -67,11 +61,6 @@ const exportAll = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// IMPORT ALL — upload JSON, merge into DB
-// POST /api/backup/import
-// Body: multipart file OR raw JSON
-// ─────────────────────────────────────────────
 const importAll = async (req, res) => {
   const log = await BackupLog.create({
     type: 'import',
@@ -84,12 +73,11 @@ const importAll = async (req, res) => {
   try {
     let payload;
 
-    // Accept both file upload and raw JSON body
     if (req.file) {
       const content = fs.readFileSync(req.file.path, 'utf8');
       payload = JSON.parse(content);
       log.filename = req.file.originalname;
-      fs.unlinkSync(req.file.path); // cleanup temp file
+      fs.unlinkSync(req.file.path);
     } else if (req.body && req.body.data) {
       payload = req.body;
     } else {
@@ -99,7 +87,6 @@ const importAll = async (req, res) => {
       return res.status(400).json({ message: 'No file uploaded' });
     }
 
-    // Validate format
     if (!payload.data || typeof payload.data !== 'object') {
       log.status = 'failed';
       log.errorMessage = 'Invalid backup format';
@@ -110,7 +97,6 @@ const importAll = async (req, res) => {
     const summary = {};
     const totalStats = { inserted: 0, skipped: 0, failed: 0 };
 
-    // Process in order (respects references)
     for (const name of COLLECTIONS) {
       const docs = payload.data[name];
       if (!Array.isArray(docs) || docs.length === 0) {
@@ -118,9 +104,11 @@ const importAll = async (req, res) => {
         continue;
       }
 
+      const scopedDocs = docs.map(doc => ({ ...doc, owner: req.user._id }));
+
       try {
         const Model = mongoose.model(name);
-        const result = await mergeCollection(Model, docs);
+        const result = await mergeCollection(Model, scopedDocs);
         summary[name] = result;
         totalStats.inserted += result.inserted;
         totalStats.skipped += result.skipped;
@@ -149,15 +137,11 @@ const importAll = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET BACKUP LOGS
-// GET /api/backup/logs
-// ─────────────────────────────────────────────
 const getBackupLogs = async (req, res) => {
   try {
     const { type, status, page = 1, limit = 20 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
     if (type) query.type = type;
     if (status) query.status = status;
 
@@ -187,13 +171,12 @@ const getBackupLogs = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET SINGLE LOG
-// GET /api/backup/logs/:id
-// ─────────────────────────────────────────────
 const getBackupLog = async (req, res) => {
   try {
-    const log = await BackupLog.findById(req.params.id).populate('performedBy', 'username email');
+    const log = await BackupLog.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    }).populate('performedBy', 'username email');
 
     if (!log) {
       return res.status(404).json({ message: 'Backup log not found' });
@@ -208,10 +191,6 @@ const getBackupLog = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SUMMARY — total counts across all collections
-// GET /api/backup/summary
-// ─────────────────────────────────────────────
 const getDataSummary = async (req, res) => {
   try {
     const counts = {};
@@ -219,7 +198,7 @@ const getDataSummary = async (req, res) => {
     for (const name of COLLECTIONS) {
       try {
         const Model = mongoose.model(name);
-        counts[name] = await Model.countDocuments();
+        counts[name] = await Model.countDocuments({ owner: req.user._id });
       } catch (err) {
         counts[name] = 0;
       }

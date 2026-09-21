@@ -2,11 +2,6 @@ const Inventory = require('../models/Inventory');
 const Product = require('../models/products');
 const StockMovement = require('../models/StockMovement');
 
-// ─────────────────────────────────────────────
-// STOCK ADJUSTMENT (set to exact value)
-// Use case: physical count corrections, damage, shrinkage
-// Admin-only recommended
-// ─────────────────────────────────────────────
 const adjustStock = async (req, res) => {
   try {
     const { product, newStock, reason } = req.body;
@@ -19,7 +14,10 @@ const adjustStock = async (req, res) => {
       return res.status(400).json({ message: 'Stock cannot be negative' });
     }
 
-    const inventory = await Inventory.findOne({ product });
+    const inventory = await Inventory.findOne({
+      owner: req.user._id,
+      product,
+    });
     if (!inventory) {
       return res.status(404).json({ message: 'Inventory not found for this product' });
     }
@@ -36,6 +34,7 @@ const adjustStock = async (req, res) => {
     await inventory.save();
 
     await StockMovement.create({
+      owner: req.user._id,
       product,
       type: 'adjustment',
       quantity: diff,
@@ -57,9 +56,6 @@ const adjustStock = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET ALL INVENTORIES (paginated)
-// ─────────────────────────────────────────────
 const getInventories = async (req, res) => {
   try {
     const { search, status, page = 1, limit = 10 } = req.query;
@@ -69,12 +65,12 @@ const getInventories = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     const [inventories, total] = await Promise.all([
-      Inventory.find()
+      Inventory.find({ owner: req.user._id })
         .populate('product', 'name sku sellingPrice purchasePrice status')
         .sort('-updatedAt')
         .skip(skip)
         .limit(limitNum),
-      Inventory.countDocuments(),
+      Inventory.countDocuments({ owner: req.user._id }),
     ]);
 
     let filtered = inventories;
@@ -105,15 +101,12 @@ const getInventories = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET SINGLE PRODUCT STOCK
-// ─────────────────────────────────────────────
 const getInventoryByProduct = async (req, res) => {
   try {
-    const inventory = await Inventory.findOne({ product: req.params.productId }).populate(
-      'product',
-      'name sku category brand sellingPrice'
-    );
+    const inventory = await Inventory.findOne({
+      owner: req.user._id,
+      product: req.params.productId,
+    }).populate('product', 'name sku category brand sellingPrice');
 
     if (!inventory) {
       return res.status(404).json({ message: 'Inventory not found' });
@@ -125,12 +118,10 @@ const getInventoryByProduct = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// LOW-STOCK DETECTION
-// ─────────────────────────────────────────────
 const getLowStock = async (req, res) => {
   try {
     const inventories = await Inventory.find({
+      owner: req.user._id,
       $expr: { $lte: ['$currentStock', '$minimumStockLevel'] },
       currentStock: { $gt: 0 },
     }).populate('product', 'name sku sellingPrice');
@@ -145,15 +136,12 @@ const getLowStock = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// OUT-OF-STOCK DETECTION
-// ─────────────────────────────────────────────
 const getOutOfStock = async (req, res) => {
   try {
-    const inventories = await Inventory.find({ currentStock: 0 }).populate(
-      'product',
-      'name sku sellingPrice'
-    );
+    const inventories = await Inventory.find({
+      owner: req.user._id,
+      currentStock: 0,
+    }).populate('product', 'name sku sellingPrice');
 
     return res.json({
       message: 'Out-of-stock products fetched',
@@ -165,15 +153,12 @@ const getOutOfStock = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// STOCK HISTORY (per product)
-// ─────────────────────────────────────────────
 const getStockHistory = async (req, res) => {
   try {
     const { productId } = req.params;
     const { type, page = 1, limit = 20 } = req.query;
 
-    const query = { product: productId };
+    const query = { owner: req.user._id, product: productId };
     if (type) query.type = type;
 
     const pageNum = Math.max(1, Number(page));
@@ -203,12 +188,10 @@ const getStockHistory = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// TOTAL INVENTORY QUANTITY
-// ─────────────────────────────────────────────
 const getTotalQuantity = async (req, res) => {
   try {
     const result = await Inventory.aggregate([
+      { $match: { owner: req.user._id } },
       { $group: { _id: null, totalQuantity: { $sum: '$currentStock' } } },
     ]);
 
@@ -220,12 +203,10 @@ const getTotalQuantity = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// INVENTORY VALUATION
-// ─────────────────────────────────────────────
 const getInventoryValuation = async (req, res) => {
   try {
     const result = await Inventory.aggregate([
+      { $match: { owner: req.user._id } },
       {
         $group: {
           _id: null,

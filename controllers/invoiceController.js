@@ -5,13 +5,12 @@ const generatePdf = require('../utils/generatePdf');
 const purchaseInvoiceTemplate = require('../utils/templates/purchaseInvoiceTemplate');
 const saleInvoiceTemplate = require('../utils/templates/saleInvoiceTemplate');
 
-// ─────────────────────────────────────────────
-// GET SALE INVOICE (JSON or PDF)
-// GET /api/invoices/sale/:saleId?format=pdf
-// ─────────────────────────────────────────────
 const getSaleInvoice = async (req, res) => {
   try {
-    const sale = await Sale.findById(req.params.saleId)
+    const sale = await Sale.findOne({
+      _id: req.params.saleId,
+      owner: req.user._id,
+    })
       .populate('customer', 'name phone email address')
       .populate('cashier', 'username');
 
@@ -19,7 +18,7 @@ const getSaleInvoice = async (req, res) => {
       return res.status(404).json({ message: 'Sale not found' });
     }
 
-    const business = await BusinessInfo.findOne();
+    const business = await BusinessInfo.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(400).json({ message: 'Business info not set' });
     }
@@ -40,13 +39,12 @@ const getSaleInvoice = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET PURCHASE INVOICE
-// GET /api/invoices/purchase/:purchaseId?format=pdf
-// ─────────────────────────────────────────────
 const getPurchaseInvoice = async (req, res) => {
   try {
-    const purchase = await Purchase.findById(req.params.purchaseId)
+    const purchase = await Purchase.findOne({
+      _id: req.params.purchaseId,
+      owner: req.user._id,
+    })
       .populate('supplier', 'name phone email address company')
       .populate('createdBy', 'username');
 
@@ -54,7 +52,7 @@ const getPurchaseInvoice = async (req, res) => {
       return res.status(404).json({ message: 'Purchase not found' });
     }
 
-    const business = await BusinessInfo.findOne();
+    const business = await BusinessInfo.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(400).json({ message: 'Business info not set' });
     }

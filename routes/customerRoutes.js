@@ -24,29 +24,29 @@ const { authMiddleware } = require('../middlewares/authMiddleware');
 // ─────────────────────────────────────────────
 // LIST + SEARCH
 // ─────────────────────────────────────────────
-router.get('/get-customers', getCustomers);
-router.get('/search', searchCustomers);
+router.get('/get-customers', authMiddleware, getCustomers);
+router.get('/search-customers', authMiddleware, searchCustomers);
 
 // ─────────────────────────────────────────────
 // PAYMENTS (must be before /:customerId routes)
 // ─────────────────────────────────────────────
 router.post('/customer-payment/payment', authMiddleware, customerPayments);
 router.post('/customer-undo-payment/:paymentId', authMiddleware, undoCustomerPayment);
-router.get('/payments-history/:customerId', getCustomerPaymentHistory);
+router.get('/payments-history/:customerId', authMiddleware, getCustomerPaymentHistory);
 
 // ─────────────────────────────────────────────
 // LEDGER + REPORTS (must be before /get-customer/:id)
 // ─────────────────────────────────────────────
-router.get('/customer-ledger/:customerId', getCustomerLedger);
-router.get('/customer-statement/:customerId', getCustomerStatement);
-router.get('/customer-outstanding/:customerId', getCustomerOutstanding);
-router.get('/customer-ledger-summary/:customerId', getCustomerLedgerSummary);
-router.get('/customer-balance-history/:customerId', getCustomerBalanceHistory);
+router.get('/customer-ledger/:customerId', authMiddleware, getCustomerLedger);
+router.get('/customer-statement/:customerId', authMiddleware, getCustomerStatement);
+router.get('/customer-outstanding/:customerId', authMiddleware, getCustomerOutstanding);
+router.get('/customer-ledger-summary/:customerId', authMiddleware, getCustomerLedgerSummary);
+router.get('/customer-balance-history/:customerId', authMiddleware, getCustomerBalanceHistory);
 
 // ─────────────────────────────────────────────
 // SINGLE CUSTOMER
 // ─────────────────────────────────────────────
-router.get('/get-customer/:id', getCustomer);
+router.get('/get-customer/:id', authMiddleware, getCustomer);
 
 // ─────────────────────────────────────────────
 // MUTATIONS

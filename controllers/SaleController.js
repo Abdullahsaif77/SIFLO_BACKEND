@@ -25,9 +25,6 @@ const createSale = async (req, res) => {
       return res.status(400).json({ message: 'At least one item is required' });
     }
 
-    // ─────────────────────────────────────────
-    // 1. Prepare items — fetch name + sku + cost
-    // ─────────────────────────────────────────
     const preparedItems = [];
 
     for (const item of items) {
@@ -37,14 +34,20 @@ const createSale = async (req, res) => {
         });
       }
 
-      const product = await Product.findById(item.product);
+      const product = await Product.findOne({
+        _id: item.product,
+        owner: req.user._id,
+      });
       if (!product) {
         return res.status(404).json({
           message: `Product not found: ${item.product}`,
         });
       }
 
-      const inv = await Inventory.findOne({ product: item.product });
+      const inv = await Inventory.findOne({
+        owner: req.user._id,
+        product: item.product,
+      });
       const costPrice = inv ? inv.costPrice : 0;
 
       const lineSubtotal = item.quantity * item.price - (item.discount || 0);
@@ -58,14 +61,11 @@ const createSale = async (req, res) => {
         costPrice,
         discount: item.discount || 0,
         subtotal: lineSubtotal,
-        profit: 0, // filled below after discount allocation
+        profit: 0,
         profitMargin: 0,
       });
     }
 
-    // ─────────────────────────────────────────
-    // 2. Compute sale totals
-    // ─────────────────────────────────────────
     const subtotal = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
     const totalCost = preparedItems.reduce((sum, i) => sum + i.costPrice * i.quantity, 0);
 
@@ -79,9 +79,6 @@ const createSale = async (req, res) => {
     const grandTotal = subtotal - discountAmount + tax;
     const revenueAfterDiscount = subtotal - discountAmount;
 
-    // ─────────────────────────────────────────
-    // 3. Distribute discount proportionally to line profits
-    // ─────────────────────────────────────────
     const discountRatio = subtotal > 0 ? revenueAfterDiscount / subtotal : 1;
 
     for (const item of preparedItems) {
@@ -94,16 +91,12 @@ const createSale = async (req, res) => {
       item.profitMargin = Number(lineMargin.toFixed(2));
     }
 
-    // Sale-level profit = sum of adjusted line profits
     const totalProfit = preparedItems.reduce((sum, i) => sum + i.profit, 0);
     const profitMargin =
       revenueAfterDiscount > 0
         ? Number(((totalProfit / revenueAfterDiscount) * 100).toFixed(2))
         : 0;
 
-    // ─────────────────────────────────────────
-    // 4. Validate paid amount
-    // ─────────────────────────────────────────
     if (paidAmount < 0 || paidAmount > grandTotal) {
       return res.status(400).json({
         message: 'Paid amount must be between 0 and grand total',
@@ -120,12 +113,12 @@ const createSale = async (req, res) => {
     if (paidAmount === 0) saleType = 'credit';
     else if (paidAmount < grandTotal) saleType = 'partial';
 
-    // ─────────────────────────────────────────
-    // 5. Validate customer
-    // ─────────────────────────────────────────
     let customer = null;
     if (customerId) {
-      customer = await Customer.findById(customerId);
+      customer = await Customer.findOne({
+        _id: customerId,
+        owner: req.user._id,
+      });
       if (!customer) {
         return res.status(404).json({ message: 'Customer not found' });
       }
@@ -137,12 +130,10 @@ const createSale = async (req, res) => {
       });
     }
 
-    // ─────────────────────────────────────────
-    // 6. Create sale
-    // ─────────────────────────────────────────
     const invoiceNumber = await getNextInvoiceNumber(req.user._id);
 
     const sale = await Sale.create({
+      owner: req.user._id,
       invoiceNumber,
       customer: customer ? customer._id : null,
       customerName: customer ? customer.name : customerName || 'Walk-in Customer',
@@ -165,12 +156,10 @@ const createSale = async (req, res) => {
       profitMargin,
     });
 
-    // ─────────────────────────────────────────
-    // 7. Decrease inventory + log movements
-    // ─────────────────────────────────────────
     for (const item of preparedItems) {
       const inventory = await Inventory.findOneAndUpdate(
         {
+          owner: req.user._id,
           product: item.product,
           currentStock: { $gte: item.quantity },
         },
@@ -182,13 +171,14 @@ const createSale = async (req, res) => {
       );
 
       if (!inventory) {
-        await Sale.findByIdAndDelete(sale._id);
+        await Sale.findOneAndDelete({ _id: sale._id, owner: req.user._id });
         return res.status(400).json({
           message: `Insufficient stock for ${item.name}`,
         });
       }
 
       await StockMovement.create({
+        owner: req.user._id,
         product: item.product,
         type: 'decrease',
         quantity: item.quantity,
@@ -202,18 +192,19 @@ const createSale = async (req, res) => {
       });
     }
 
-    // ─────────────────────────────────────────
-    // 8. Update customer balance + ledger
-    // ─────────────────────────────────────────
     if (customer && remainingAmount > 0) {
       const newBalance = customer.currentBalance + remainingAmount;
 
-      await Customer.findByIdAndUpdate(customer._id, {
-        currentBalance: newBalance,
-        lastTransactionAt: new Date(),
-      });
+      await Customer.findOneAndUpdate(
+        { _id: customer._id, owner: req.user._id },
+        {
+          currentBalance: newBalance,
+          lastTransactionAt: new Date(),
+        }
+      );
 
       await CustomerLedger.create({
+        owner: req.user._id,
         customer: customer._id,
         type: 'sale',
         debit: grandTotal,
@@ -239,9 +230,6 @@ const createSale = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SALES HISTORY
-// ─────────────────────────────────────────────
 const getSales = async (req, res) => {
   try {
     const {
@@ -257,7 +245,7 @@ const getSales = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (customer) query.customer = customer;
     if (paymentStatus) query.paymentStatus = paymentStatus;
@@ -301,12 +289,12 @@ const getSales = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SALE DETAILS
-// ─────────────────────────────────────────────
 const getSale = async (req, res) => {
   try {
-    const sale = await Sale.findById(req.params.id)
+    const sale = await Sale.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    })
       .populate('customer', 'name phone email address')
       .populate('cashier', 'username email')
       .populate('items.product', 'name sku');
@@ -324,9 +312,6 @@ const getSale = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SEARCH SALES
-// ─────────────────────────────────────────────
 const searchSales = async (req, res) => {
   try {
     const { q } = req.query;
@@ -336,6 +321,7 @@ const searchSales = async (req, res) => {
     }
 
     const sales = await Sale.find({
+      owner: req.user._id,
       $or: [
         { invoiceNumber: { $regex: q, $options: 'i' } },
         { customerName: { $regex: q, $options: 'i' } },
@@ -355,9 +341,6 @@ const searchSales = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// FILTER SALES
-// ─────────────────────────────────────────────
 const filterSales = async (req, res) => {
   try {
     const {
@@ -374,7 +357,7 @@ const filterSales = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (paymentStatus) query.paymentStatus = paymentStatus;
     if (saleType) query.saleType = saleType;
@@ -421,15 +404,15 @@ const filterSales = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CANCEL SALE
-// ─────────────────────────────────────────────
 const cancelSale = async (req, res) => {
   try {
     const saleId = req.params.id;
     const { reason = '' } = req.body;
 
-    const sale = await Sale.findById(saleId);
+    const sale = await Sale.findOne({
+      _id: saleId,
+      owner: req.user._id,
+    });
     if (!sale) {
       return res.status(404).json({ message: 'Sale not found' });
     }
@@ -440,10 +423,9 @@ const cancelSale = async (req, res) => {
       });
     }
 
-    // Return stock + log movement
     for (const item of sale.items) {
       const inventory = await Inventory.findOneAndUpdate(
-        { product: item.product },
+        { owner: req.user._id, product: item.product },
         {
           $inc: { currentStock: item.quantity },
           $set: { lastMovementAt: new Date() },
@@ -458,6 +440,7 @@ const cancelSale = async (req, res) => {
       }
 
       await StockMovement.create({
+        owner: req.user._id,
         product: item.product,
         type: 'return',
         quantity: item.quantity,
@@ -471,19 +454,25 @@ const cancelSale = async (req, res) => {
       });
     }
 
-    // Reverse customer balance + ledger
     if (sale.customer && sale.remainingAmount > 0) {
-      const customer = await Customer.findById(sale.customer);
+      const customer = await Customer.findOne({
+        _id: sale.customer,
+        owner: req.user._id,
+      });
 
       if (customer) {
         const newBalance = customer.currentBalance - sale.remainingAmount;
 
-        await Customer.findByIdAndUpdate(customer._id, {
-          currentBalance: newBalance,
-          lastTransactionAt: new Date(),
-        });
+        await Customer.findOneAndUpdate(
+          { _id: customer._id, owner: req.user._id },
+          {
+            currentBalance: newBalance,
+            lastTransactionAt: new Date(),
+          }
+        );
 
         await CustomerLedger.create({
+          owner: req.user._id,
           customer: customer._id,
           type: 'return',
           debit: sale.paidAmount,
@@ -514,9 +503,6 @@ const cancelSale = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// UPDATE SALE STATUS
-// ─────────────────────────────────────────────
 const updateSaleStatus = async (req, res) => {
   try {
     const { status } = req.body;
@@ -532,8 +518,8 @@ const updateSaleStatus = async (req, res) => {
       });
     }
 
-    const sale = await Sale.findByIdAndUpdate(
-      req.params.id,
+    const sale = await Sale.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status },
       { new: true, runValidators: true }
     );
@@ -554,9 +540,6 @@ const updateSaleStatus = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DAILY SALES SUMMARY
-// ─────────────────────────────────────────────
 const getDailySales = async (req, res) => {
   try {
     const { date, from, to } = req.query;
@@ -583,6 +566,7 @@ const getDailySales = async (req, res) => {
     const result = await Sale.aggregate([
       {
         $match: {
+          owner: req.user._id,
           createdAt: { $gte: start, $lte: end },
           status: 'completed',
         },
@@ -596,7 +580,6 @@ const getDailySales = async (req, res) => {
           totalRemaining: { $sum: '$remainingAmount' },
           totalDiscount: { $sum: '$discount' },
           totalTax: { $sum: '$tax' },
-          // ✅ profit fields
           totalCost: { $sum: '$totalCost' },
           totalProfit: { $sum: '$totalProfit' },
           cashSales: {
@@ -678,9 +661,6 @@ const getDailySales = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DAILY SALES BREAKDOWN
-// ─────────────────────────────────────────────
 const getDailyBreakdown = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -703,6 +683,7 @@ const getDailyBreakdown = async (req, res) => {
     const breakdown = await Sale.aggregate([
       {
         $match: {
+          owner: req.user._id,
           createdAt: { $gte: start, $lte: end },
           status: 'completed',
         },
@@ -718,7 +699,6 @@ const getDailyBreakdown = async (req, res) => {
           totalRevenue: { $sum: '$grandTotal' },
           totalPaid: { $sum: '$paidAmount' },
           totalRemaining: { $sum: '$remainingAmount' },
-          // ✅ profit fields
           totalCost: { $sum: '$totalCost' },
           totalProfit: { $sum: '$totalProfit' },
         },

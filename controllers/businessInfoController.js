@@ -1,9 +1,8 @@
 const BusinessInfo = require('../models/BusinessInfo');
 
-// GET /api/business
 const getBusinessInfo = async (req, res) => {
   try {
-    const info = await BusinessInfo.findOne();
+    const info = await BusinessInfo.findOne({ owner: req.user._id });
     if (!info) {
       return res.status(404).json({ message: 'Business info not set' });
     }
@@ -13,20 +12,19 @@ const getBusinessInfo = async (req, res) => {
   }
 };
 
-// POST/PUT /api/business
 const upsertBusinessInfo = async (req, res) => {
   try {
-    let info = await BusinessInfo.findOne();
+    let info = await BusinessInfo.findOne({ owner: req.user._id });
 
     if (info) {
-      info = await BusinessInfo.findByIdAndUpdate(info._id, req.body, {
+      info = await BusinessInfo.findOneAndUpdate({ _id: info._id, owner: req.user._id }, req.body, {
         new: true,
         runValidators: true,
       });
       return res.json({ message: 'Business info updated', business: info });
     }
 
-    info = await BusinessInfo.create(req.body);
+    info = await BusinessInfo.create({ owner: req.user._id, ...req.body });
     return res.status(201).json({
       message: 'Business info created',
       business: info,

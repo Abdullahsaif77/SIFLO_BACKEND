@@ -7,9 +7,6 @@ const Purchase = require('../models/Purchase');
 const Sale = require('../models/Sale');
 const Supplier = require('../models/Supplier');
 
-// ─────────────────────────────────────────────
-// DATE HELPERS
-// ─────────────────────────────────────────────
 function startOfDay(date = new Date()) {
   const d = new Date(date);
   d.setHours(0, 0, 0, 0);
@@ -30,10 +27,6 @@ function endOfMonth(date = new Date()) {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
 }
 
-// ─────────────────────────────────────────────
-// 1. FULL DASHBOARD — everything in one call
-// GET /api/dashboard
-// ─────────────────────────────────────────────
 const getDashboard = async (req, res) => {
   try {
     const todayStart = startOfDay();
@@ -58,9 +51,14 @@ const getDashboard = async (req, res) => {
       totalProducts,
       openSession,
     ] = await Promise.all([
-      // Today sales
       Sale.aggregate([
-        { $match: { createdAt: { $gte: todayStart, $lte: todayEnd }, status: 'completed' } },
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: todayStart, $lte: todayEnd },
+            status: 'completed',
+          },
+        },
         {
           $group: {
             _id: null,
@@ -73,9 +71,14 @@ const getDashboard = async (req, res) => {
           },
         },
       ]),
-      // Today purchases
       Purchase.aggregate([
-        { $match: { createdAt: { $gte: todayStart, $lte: todayEnd }, status: 'completed' } },
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: todayStart, $lte: todayEnd },
+            status: 'completed',
+          },
+        },
         {
           $group: {
             _id: null,
@@ -86,14 +89,24 @@ const getDashboard = async (req, res) => {
           },
         },
       ]),
-      // Today expenses
       Expense.aggregate([
-        { $match: { expenseDate: { $gte: todayStart, $lte: todayEnd }, status: 'active' } },
+        {
+          $match: {
+            owner: req.user._id,
+            expenseDate: { $gte: todayStart, $lte: todayEnd },
+            status: 'active',
+          },
+        },
         { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
       ]),
-      // Month sales
       Sale.aggregate([
-        { $match: { createdAt: { $gte: monthStart, $lte: monthEnd }, status: 'completed' } },
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: monthStart, $lte: monthEnd },
+            status: 'completed',
+          },
+        },
         {
           $group: {
             _id: null,
@@ -104,18 +117,28 @@ const getDashboard = async (req, res) => {
           },
         },
       ]),
-      // Month purchases
       Purchase.aggregate([
-        { $match: { createdAt: { $gte: monthStart, $lte: monthEnd }, status: 'completed' } },
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: monthStart, $lte: monthEnd },
+            status: 'completed',
+          },
+        },
         { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
       ]),
-      // Month expenses
       Expense.aggregate([
-        { $match: { expenseDate: { $gte: monthStart, $lte: monthEnd }, status: 'active' } },
+        {
+          $match: {
+            owner: req.user._id,
+            expenseDate: { $gte: monthStart, $lte: monthEnd },
+            status: 'active',
+          },
+        },
         { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
       ]),
-      // Inventory value
       Inventory.aggregate([
+        { $match: { owner: req.user._id } },
         {
           $group: {
             _id: null,
@@ -125,30 +148,25 @@ const getDashboard = async (req, res) => {
           },
         },
       ]),
-      // Receivables
       Customer.aggregate([
-        { $match: { currentBalance: { $gt: 0 } } },
+        { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: '$currentBalance' }, count: { $sum: 1 } } },
       ]),
-      // Payables
       Supplier.aggregate([
-        { $match: { currentBalance: { $gt: 0 } } },
+        { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: '$currentBalance' }, count: { $sum: 1 } } },
       ]),
-      // Low stock count
       Inventory.countDocuments({
+        owner: req.user._id,
         $expr: {
           $and: [{ $lte: ['$currentStock', '$minimumStockLevel'] }, { $gt: ['$currentStock', 0] }],
         },
       }),
-      // Out of stock count
-      Inventory.countDocuments({ currentStock: 0 }),
-      // Counts
-      Customer.countDocuments({ status: 'active' }),
-      Supplier.countDocuments({ status: 'active' }),
-      Inventory.countDocuments(),
-      // Cash balance
-      CashSession.findOne({ status: 'open' }).sort('-sessionDate'),
+      Inventory.countDocuments({ owner: req.user._id, currentStock: 0 }),
+      Customer.countDocuments({ owner: req.user._id, status: 'active' }),
+      Supplier.countDocuments({ owner: req.user._id, status: 'active' }),
+      Inventory.countDocuments({ owner: req.user._id }),
+      CashSession.findOne({ owner: req.user._id, status: 'open' }).sort('-sessionDate'),
     ]);
 
     const todaySales = todaySalesAgg[0] || {
@@ -168,7 +186,6 @@ const getDashboard = async (req, res) => {
     const receivables = receivablesAgg[0] || { total: 0, count: 0 };
     const payables = payablesAgg[0] || { total: 0, count: 0 };
 
-    // Net profit today = sales profit - expenses
     const todayNetProfit = todaySales.profit - todayExpenses.total;
     const monthNetProfit = monthSales.profit - monthExpenses.total;
 
@@ -215,17 +232,15 @@ const getDashboard = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 2. TODAY'S SALES
-// GET /api/dashboard/today-sales
-// ─────────────────────────────────────────────
 const getTodaySales = async (req, res) => {
   try {
     const start = startOfDay();
     const end = endOfDay();
 
     const result = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: null,
@@ -247,17 +262,15 @@ const getTodaySales = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 3. TODAY'S PURCHASES
-// GET /api/dashboard/today-purchases
-// ─────────────────────────────────────────────
 const getTodayPurchases = async (req, res) => {
   try {
     const start = startOfDay();
     const end = endOfDay();
 
     const result = await Purchase.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: null,
@@ -275,17 +288,15 @@ const getTodayPurchases = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 4. TODAY'S EXPENSES
-// GET /api/dashboard/today-expenses
-// ─────────────────────────────────────────────
 const getTodayExpenses = async (req, res) => {
   try {
     const start = startOfDay();
     const end = endOfDay();
 
     const result = await Expense.aggregate([
-      { $match: { expenseDate: { $gte: start, $lte: end }, status: 'active' } },
+      {
+        $match: { owner: req.user._id, expenseDate: { $gte: start, $lte: end }, status: 'active' },
+      },
       { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
     ]);
 
@@ -295,10 +306,6 @@ const getTodayExpenses = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 5. TODAY'S PROFIT
-// GET /api/dashboard/today-profit
-// ─────────────────────────────────────────────
 const getTodayProfit = async (req, res) => {
   try {
     const start = startOfDay();
@@ -306,7 +313,13 @@ const getTodayProfit = async (req, res) => {
 
     const [salesAgg, expensesAgg] = await Promise.all([
       Sale.aggregate([
-        { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: start, $lte: end },
+            status: 'completed',
+          },
+        },
         {
           $group: {
             _id: null,
@@ -317,7 +330,13 @@ const getTodayProfit = async (req, res) => {
         },
       ]),
       Expense.aggregate([
-        { $match: { expenseDate: { $gte: start, $lte: end }, status: 'active' } },
+        {
+          $match: {
+            owner: req.user._id,
+            expenseDate: { $gte: start, $lte: end },
+            status: 'active',
+          },
+        },
         { $group: { _id: null, total: { $sum: '$amount' } } },
       ]),
     ]);
@@ -343,13 +362,10 @@ const getTodayProfit = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 6. CURRENT INVENTORY VALUE
-// GET /api/dashboard/inventory-value
-// ─────────────────────────────────────────────
 const getInventoryValue = async (req, res) => {
   try {
     const result = await Inventory.aggregate([
+      { $match: { owner: req.user._id } },
       {
         $group: {
           _id: null,
@@ -366,18 +382,14 @@ const getInventoryValue = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 7. CUSTOMER RECEIVABLES
-// GET /api/dashboard/receivables
-// ─────────────────────────────────────────────
 const getReceivables = async (req, res) => {
   try {
     const result = await Customer.aggregate([
-      { $match: { currentBalance: { $gt: 0 } } },
+      { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
       { $group: { _id: null, total: { $sum: '$currentBalance' }, count: { $sum: 1 } } },
     ]);
 
-    const top = await Customer.find({ currentBalance: { $gt: 0 } })
+    const top = await Customer.find({ owner: req.user._id, currentBalance: { $gt: 0 } })
       .select('name phone currentBalance')
       .sort('-currentBalance')
       .limit(10);
@@ -392,18 +404,14 @@ const getReceivables = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 8. SUPPLIER PAYABLES
-// GET /api/dashboard/payables
-// ─────────────────────────────────────────────
 const getPayables = async (req, res) => {
   try {
     const result = await Supplier.aggregate([
-      { $match: { currentBalance: { $gt: 0 } } },
+      { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
       { $group: { _id: null, total: { $sum: '$currentBalance' }, count: { $sum: 1 } } },
     ]);
 
-    const top = await Supplier.find({ currentBalance: { $gt: 0 } })
+    const top = await Supplier.find({ owner: req.user._id, currentBalance: { $gt: 0 } })
       .select('name phone company currentBalance')
       .sort('-currentBalance')
       .limit(10);
@@ -418,14 +426,16 @@ const getPayables = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 9. CASH BALANCE
-// GET /api/dashboard/cash-balance
-// ─────────────────────────────────────────────
 const getCashBalance = async (req, res) => {
   try {
-    const openSession = await CashSession.findOne({ status: 'open' }).sort('-sessionDate');
-    const latestTx = await CashTransaction.findOne().sort('-transactionDate');
+    const openSession = await CashSession.findOne({
+      owner: req.user._id,
+      status: 'open',
+    }).sort('-sessionDate');
+
+    const latestTx = await CashTransaction.findOne({ owner: req.user._id }).sort(
+      '-transactionDate'
+    );
 
     return res.json({
       currentBalance: openSession ? openSession.expectedCash : latestTx ? latestTx.balanceAfter : 0,
@@ -437,15 +447,12 @@ const getCashBalance = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 10. LOW-STOCK PRODUCTS
-// GET /api/dashboard/low-stock?limit=10
-// ─────────────────────────────────────────────
 const getLowStockProducts = async (req, res) => {
   try {
     const { limit = 10 } = req.query;
 
     const items = await Inventory.find({
+      owner: req.user._id,
       $expr: {
         $and: [{ $lte: ['$currentStock', '$minimumStockLevel'] }, { $gt: ['$currentStock', 0] }],
       },
@@ -455,6 +462,7 @@ const getLowStockProducts = async (req, res) => {
       .limit(Number(limit));
 
     const totalCount = await Inventory.countDocuments({
+      owner: req.user._id,
       $expr: {
         $and: [{ $lte: ['$currentStock', '$minimumStockLevel'] }, { $gt: ['$currentStock', 0] }],
       },
@@ -470,15 +478,11 @@ const getLowStockProducts = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 11. RECENT SALES
-// GET /api/dashboard/recent-sales?limit=10
-// ─────────────────────────────────────────────
 const getRecentSales = async (req, res) => {
   try {
     const { limit = 10 } = req.query;
 
-    const sales = await Sale.find({ status: 'completed' })
+    const sales = await Sale.find({ owner: req.user._id, status: 'completed' })
       .populate('customer', 'name phone')
       .populate('cashier', 'username')
       .sort('-createdAt')
@@ -490,15 +494,11 @@ const getRecentSales = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 12. RECENT PURCHASES
-// GET /api/dashboard/recent-purchases?limit=10
-// ─────────────────────────────────────────────
 const getRecentPurchases = async (req, res) => {
   try {
     const { limit = 10 } = req.query;
 
-    const purchases = await Purchase.find({ status: 'completed' })
+    const purchases = await Purchase.find({ owner: req.user._id, status: 'completed' })
       .populate('supplier', 'name phone company')
       .populate('createdBy', 'username')
       .sort('-createdAt')
@@ -510,10 +510,6 @@ const getRecentPurchases = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 13. SALES CHART DATA
-// GET /api/dashboard/sales-chart?period=7d|30d|12m
-// ─────────────────────────────────────────────
 const getSalesChart = async (req, res) => {
   try {
     const { period = '7d' } = req.query;
@@ -554,7 +550,9 @@ const getSalesChart = async (req, res) => {
     }
 
     const data = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: groupBy,
@@ -613,10 +611,6 @@ const getSalesChart = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 14. PROFIT CHART DATA
-// GET /api/dashboard/profit-chart?period=7d|30d|12m
-// ─────────────────────────────────────────────
 const getProfitChart = async (req, res) => {
   try {
     const { period = '7d' } = req.query;
@@ -656,9 +650,10 @@ const getProfitChart = async (req, res) => {
       };
     }
 
-    // Sales profit aggregation
     const salesData = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: groupBy,
@@ -670,9 +665,10 @@ const getProfitChart = async (req, res) => {
       { $sort: { '_id.year': 1, '_id.month': 1, '_id.day': 1 } },
     ]);
 
-    // Expenses aggregation (same bucket)
     const expenseData = await Expense.aggregate([
-      { $match: { expenseDate: { $gte: start, $lte: end }, status: 'active' } },
+      {
+        $match: { owner: req.user._id, expenseDate: { $gte: start, $lte: end }, status: 'active' },
+      },
       {
         $group: {
           _id: {

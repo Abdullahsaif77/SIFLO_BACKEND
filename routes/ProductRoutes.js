@@ -13,9 +13,9 @@ const {
 } = require('../controllers/ProductsControllers');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/getProducts', getProducts);
-router.get('/search-Products', searchProducts);
-router.get('/getProduct/:id', getProduct);
+router.get('/getProducts', authMiddleware, getProducts);
+router.get('/search-Products', authMiddleware, searchProducts);
+router.get('/getProduct/:id', authMiddleware, getProduct);
 
 // PROTECTED (admin)
 router.post('/create-products', authMiddleware, createProduct);

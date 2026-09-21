@@ -17,13 +17,13 @@ const {
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
 // Totals & reports
-router.get('/get-inventory', getInventories);
-router.get('/low-stock', getLowStock);
-router.get('/out-of-stock', getOutOfStock);
-router.get('/total-quantity', getTotalQuantity);
-router.get('/valuation', getInventoryValuation);
-router.get('/inventory/product/:productId', getInventoryByProduct);
-router.get('/inventory/history/:productId', getStockHistory);
+router.get('/get-inventory', authMiddleware, getInventories);
+router.get('/low-stock', authMiddleware, getLowStock);
+router.get('/out-of-stock', authMiddleware, getOutOfStock);
+router.get('/total-quantity', authMiddleware, getTotalQuantity);
+router.get('/valuation', authMiddleware, getInventoryValuation);
+router.get('/inventory/product/:productId', authMiddleware, getInventoryByProduct);
+router.get('/inventory/history/:productId', authMiddleware, getStockHistory);
 
 // Stock operations
 router.post('/inventory/adjust', authMiddleware, adjustStock);

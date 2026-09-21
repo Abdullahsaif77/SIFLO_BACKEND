@@ -6,7 +6,7 @@ const { getBusinessInfo, upsertBusinessInfo } = require('../controllers/business
 const { authMiddleware } = require('../middlewares/authMiddleware');
 const validate = require('../middlewares/validate');
 
-router.get('/get-businessInfo', getBusinessInfo);
+router.get('/get-businessInfo', authMiddleware, getBusinessInfo);
 
 router.post(
   '/create-businessInfo',

@@ -10,13 +10,14 @@ const {
   getExpensesVsProfit,
   getProfitSummary,
 } = require('../controllers/profitController');
+const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/profit-summary', getProfitSummary);
-router.get('/profit-daily', getDailyProfit);
-router.get('/profit-monthly', getMonthlyProfit);
-router.get('/profit-yearly', getYearlyProfit);
-router.get('/profit-product-wise', getProductWiseProfit);
-router.get('/profit-sales-vs-profit', getSalesVsProfit);
-router.get('/profit-expenses-vs-profit', getExpensesVsProfit);
+router.get('/profit-summary', authMiddleware, getProfitSummary);
+router.get('/profit-daily', authMiddleware, getDailyProfit);
+router.get('/profit-monthly', authMiddleware, getMonthlyProfit);
+router.get('/profit-yearly', authMiddleware, getYearlyProfit);
+router.get('/profit-product-wise', authMiddleware, getProductWiseProfit);
+router.get('/profit-sales-vs-profit', authMiddleware, getSalesVsProfit);
+router.get('/profit-expenses-vs-profit', authMiddleware, getExpensesVsProfit);
 
 module.exports = router;

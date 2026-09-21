@@ -14,12 +14,12 @@ const {
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
 // Specific routes first
-router.get('/get-expenses', getExpenses);
-router.get('/search-expenses', searchExpenses);
-router.get('/stats-expenses', getExpenseStats);
+router.get('/get-expenses', authMiddleware, getExpenses);
+router.get('/search-expenses', authMiddleware, searchExpenses);
+router.get('/stats-expenses', authMiddleware, getExpenseStats);
 
 // Single
-router.get('/getexpense/:id', getExpense);
+router.get('/getexpense/:id', authMiddleware, getExpense);
 
 // Mutations
 router.post('/create-expenses', authMiddleware, createExpense);

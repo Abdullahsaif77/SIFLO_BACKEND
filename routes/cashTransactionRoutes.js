@@ -13,12 +13,12 @@ const {
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
 // Specific routes first
-router.get('/get-transactions', getTransactions);
-router.get('/search-transactions', searchTransactions);
-router.get('/summary-transactions', getCashSummary);
-router.get('/balance-transactions', getCashBalance);
-router.get('/session-transactions/:sessionId', getTransactionsBySession);
-router.get('/get-transaction/:id', getTransaction);
+router.get('/get-transactions', authMiddleware, getTransactions);
+router.get('/search-transactions', authMiddleware, searchTransactions);
+router.get('/summary-transactions', authMiddleware, getCashSummary);
+router.get('/balance-transactions', authMiddleware, getCashBalance);
+router.get('/session-transactions/:sessionId', authMiddleware, getTransactionsBySession);
+router.get('/get-transaction/:id', authMiddleware, getTransaction);
 
 // Actions
 router.post('/adjustment-transaction', authMiddleware, createAdjustment);

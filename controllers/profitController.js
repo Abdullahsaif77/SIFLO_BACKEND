@@ -3,9 +3,6 @@ const Product = require('../models/products');
 const Purchase = require('../models/Purchase');
 const Sale = require('../models/Sale');
 
-// ─────────────────────────────────────────────
-// HELPERS
-// ─────────────────────────────────────────────
 function getRange(period, dateStr) {
   const date = dateStr ? new Date(dateStr) : new Date();
 
@@ -53,11 +50,10 @@ function buildDateMatch(from, to, field = 'createdAt') {
   return match;
 }
 
-// Core P&L calculation — reused everywhere
-async function computePL({ from, to }) {
-  const saleMatch = { status: 'completed', ...buildDateMatch(from, to, 'createdAt') };
-  const purchaseMatch = { status: 'completed', ...buildDateMatch(from, to, 'createdAt') };
-  const expenseMatch = { status: 'active', ...buildDateMatch(from, to, 'expenseDate') };
+async function computePL({ from, to, owner }) {
+  const saleMatch = { owner, status: 'completed', ...buildDateMatch(from, to, 'createdAt') };
+  const purchaseMatch = { owner, status: 'completed', ...buildDateMatch(from, to, 'createdAt') };
+  const expenseMatch = { owner, status: 'active', ...buildDateMatch(from, to, 'expenseDate') };
 
   const [salesAgg, purchaseAgg, expenseAgg] = await Promise.all([
     Sale.aggregate([
@@ -122,10 +118,6 @@ async function computePL({ from, to }) {
   };
 }
 
-// ─────────────────────────────────────────────
-// 1. DAILY PROFIT
-// GET /api/profit/daily?from=&to=
-// ─────────────────────────────────────────────
 const getDailyProfit = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -145,7 +137,9 @@ const getDailyProfit = async (req, res) => {
     }
 
     const data = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: {
@@ -178,10 +172,10 @@ const getDailyProfit = async (req, res) => {
       },
     ]);
 
-    // Add expenses per day
     const expenseData = await Expense.aggregate([
       {
         $match: {
+          owner: req.user._id,
           expenseDate: { $gte: start, $lte: end },
           status: 'active',
         },
@@ -216,10 +210,6 @@ const getDailyProfit = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 2. MONTHLY PROFIT
-// GET /api/profit/monthly?year=2026
-// ─────────────────────────────────────────────
 const getMonthlyProfit = async (req, res) => {
   try {
     const year = Number(req.query.year) || new Date().getFullYear();
@@ -227,7 +217,9 @@ const getMonthlyProfit = async (req, res) => {
     const end = new Date(year, 11, 31, 23, 59, 59, 999);
 
     const sales = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: { month: { $month: '$createdAt' } },
@@ -243,6 +235,7 @@ const getMonthlyProfit = async (req, res) => {
     const expenses = await Expense.aggregate([
       {
         $match: {
+          owner: req.user._id,
           expenseDate: { $gte: start, $lte: end },
           status: 'active',
         },
@@ -287,14 +280,10 @@ const getMonthlyProfit = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 3. YEARLY PROFIT
-// GET /api/profit/yearly
-// ─────────────────────────────────────────────
 const getYearlyProfit = async (req, res) => {
   try {
     const sales = await Sale.aggregate([
-      { $match: { status: 'completed' } },
+      { $match: { owner: req.user._id, status: 'completed' } },
       {
         $group: {
           _id: { year: { $year: '$createdAt' } },
@@ -308,7 +297,7 @@ const getYearlyProfit = async (req, res) => {
     ]);
 
     const expenses = await Expense.aggregate([
-      { $match: { status: 'active' } },
+      { $match: { owner: req.user._id, status: 'active' } },
       {
         $group: {
           _id: { year: { $year: '$expenseDate' } },
@@ -336,15 +325,11 @@ const getYearlyProfit = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 4. PRODUCT-WISE PROFIT
-// GET /api/profit/product-wise?from=&to=&limit=20
-// ─────────────────────────────────────────────
 const getProductWiseProfit = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
 
-    const match = { status: 'completed' };
+    const match = { owner: req.user._id, status: 'completed' };
     if (from || to) {
       match.createdAt = {};
       if (from) match.createdAt.$gte = new Date(from);
@@ -388,10 +373,6 @@ const getProductWiseProfit = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 5. SALES VS PROFIT (side-by-side per period)
-// GET /api/profit/sales-vs-profit?period=month&year=2026
-// ─────────────────────────────────────────────
 const getSalesVsProfit = async (req, res) => {
   try {
     const period = req.query.period || 'month';
@@ -407,7 +388,6 @@ const getSalesVsProfit = async (req, res) => {
       groupField = { year: { $year: '$createdAt' } };
       sortField = { '_id.year': 1 };
     } else {
-      // day
       groupField = {
         year: { $year: '$createdAt' },
         month: { $month: '$createdAt' },
@@ -416,7 +396,7 @@ const getSalesVsProfit = async (req, res) => {
       sortField = { '_id.year': 1, '_id.month': 1, '_id.day': 1 };
     }
 
-    const match = { status: 'completed' };
+    const match = { owner: req.user._id, status: 'completed' };
     if (period === 'month' || period === 'day') {
       match.createdAt = {
         $gte: new Date(year, 0, 1),
@@ -443,10 +423,6 @@ const getSalesVsProfit = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 6. EXPENSES VS PROFIT
-// GET /api/profit/expenses-vs-profit?period=month&year=2026
-// ─────────────────────────────────────────────
 const getExpensesVsProfit = async (req, res) => {
   try {
     const period = req.query.period || 'month';
@@ -456,7 +432,9 @@ const getExpensesVsProfit = async (req, res) => {
     const end = new Date(year, 11, 31, 23, 59, 59, 999);
 
     const sales = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: { month: { $month: '$createdAt' } },
@@ -468,6 +446,7 @@ const getExpensesVsProfit = async (req, res) => {
     const expenses = await Expense.aggregate([
       {
         $match: {
+          owner: req.user._id,
           expenseDate: { $gte: start, $lte: end },
           status: 'active',
         },
@@ -503,14 +482,10 @@ const getExpensesVsProfit = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// 7. OVERALL P&L SUMMARY (any date range)
-// GET /api/profit/summary?from=&to=
-// ─────────────────────────────────────────────
 const getProfitSummary = async (req, res) => {
   try {
     const { from, to } = req.query;
-    const summary = await computePL({ from, to });
+    const summary = await computePL({ from, to, owner: req.user._id });
 
     return res.json({
       from: from || null,

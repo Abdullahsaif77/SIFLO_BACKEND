@@ -8,9 +8,6 @@ const Sale = require('../models/Sale');
 const StockMovement = require('../models/StockMovement');
 const Supplier = require('../models/Supplier');
 
-// ─────────────────────────────────────────────
-// DATE HELPERS
-// ─────────────────────────────────────────────
 function getRange(period, dateStr) {
   const date = dateStr ? new Date(dateStr) : new Date();
 
@@ -48,18 +45,15 @@ function getRange(period, dateStr) {
   return { start: null, end: null };
 }
 
-// ─────────────────────────────────────────────
-// SALES REPORTS
-// ─────────────────────────────────────────────
-
-// GET /api/reports/sales?period=today|week|month|year&date=2026-09-16
 const getSalesByPeriod = async (req, res) => {
   try {
     const { period = 'today', date } = req.query;
     const { start, end } = getRange(period, date);
 
     const result = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: null,
@@ -91,7 +85,6 @@ const getSalesByPeriod = async (req, res) => {
   }
 };
 
-// GET /api/reports/sales/daily?from=&to=
 const getDailySales = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -111,7 +104,9 @@ const getDailySales = async (req, res) => {
     }
 
     const data = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: {
@@ -148,7 +143,6 @@ const getDailySales = async (req, res) => {
   }
 };
 
-// GET /api/reports/sales/weekly?year=2026
 const getWeeklySales = async (req, res) => {
   try {
     const year = Number(req.query.year) || new Date().getFullYear();
@@ -156,7 +150,9 @@ const getWeeklySales = async (req, res) => {
     const end = new Date(year, 11, 31, 23, 59, 59, 999);
 
     const data = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: { week: { $isoWeek: '$createdAt' }, year: { $isoWeekYear: '$createdAt' } },
@@ -173,7 +169,6 @@ const getWeeklySales = async (req, res) => {
   }
 };
 
-// GET /api/reports/sales/monthly?year=2026
 const getMonthlySales = async (req, res) => {
   try {
     const year = Number(req.query.year) || new Date().getFullYear();
@@ -181,7 +176,9 @@ const getMonthlySales = async (req, res) => {
     const end = new Date(year, 11, 31, 23, 59, 59, 999);
 
     const data = await Sale.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: { month: { $month: '$createdAt' } },
@@ -218,11 +215,10 @@ const getMonthlySales = async (req, res) => {
   }
 };
 
-// GET /api/reports/sales/yearly
 const getYearlySales = async (req, res) => {
   try {
     const data = await Sale.aggregate([
-      { $match: { status: 'completed' } },
+      { $match: { owner: req.user._id, status: 'completed' } },
       {
         $group: {
           _id: { year: { $year: '$createdAt' } },
@@ -240,11 +236,10 @@ const getYearlySales = async (req, res) => {
   }
 };
 
-// GET /api/reports/sales/product-wise?from=&to=&limit=20
 const getProductWiseSales = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
-    const match = { status: 'completed' };
+    const match = { owner: req.user._id, status: 'completed' };
 
     if (from || to) {
       match.createdAt = {};
@@ -275,11 +270,10 @@ const getProductWiseSales = async (req, res) => {
   }
 };
 
-// GET /api/reports/sales/customer-wise?from=&to=&limit=20
 const getCustomerWiseSales = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
-    const match = { status: 'completed' };
+    const match = { owner: req.user._id, status: 'completed' };
     if (from || to) {
       match.createdAt = {};
       if (from) match.createdAt.$gte = new Date(from);
@@ -309,11 +303,10 @@ const getCustomerWiseSales = async (req, res) => {
   }
 };
 
-// GET /api/reports/sales/category-wise?from=&to=
 const getCategoryWiseSales = async (req, res) => {
   try {
     const { from, to } = req.query;
-    const match = { status: 'completed' };
+    const match = { owner: req.user._id, status: 'completed' };
     if (from || to) {
       match.createdAt = {};
       if (from) match.createdAt.$gte = new Date(from);
@@ -326,8 +319,15 @@ const getCategoryWiseSales = async (req, res) => {
       {
         $lookup: {
           from: 'products',
-          localField: 'items.product',
-          foreignField: '_id',
+          let: { prodId: '$items.product' },
+          pipeline: [
+            {
+              $match: {
+                $expr: { $eq: ['$_id', '$$prodId'] },
+                owner: req.user._id,
+              },
+            },
+          ],
           as: 'productDoc',
         },
       },
@@ -335,8 +335,15 @@ const getCategoryWiseSales = async (req, res) => {
       {
         $lookup: {
           from: 'categories',
-          localField: 'productDoc.category',
-          foreignField: '_id',
+          let: { catId: '$productDoc.category' },
+          pipeline: [
+            {
+              $match: {
+                $expr: { $eq: ['$_id', '$$catId'] },
+                owner: req.user._id,
+              },
+            },
+          ],
           as: 'categoryDoc',
         },
       },
@@ -359,18 +366,15 @@ const getCategoryWiseSales = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// PURCHASE REPORTS
-// ─────────────────────────────────────────────
-
-// GET /api/reports/purchases?period=month&date=
 const getPurchasesByPeriod = async (req, res) => {
   try {
     const { period = 'month', date } = req.query;
     const { start, end } = getRange(period, date);
 
     const result = await Purchase.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: null,
@@ -398,7 +402,6 @@ const getPurchasesByPeriod = async (req, res) => {
   }
 };
 
-// GET /api/reports/purchases/daily?from=&to=
 const getDailyPurchases = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -418,7 +421,9 @@ const getDailyPurchases = async (req, res) => {
     }
 
     const data = await Purchase.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: {
@@ -453,7 +458,6 @@ const getDailyPurchases = async (req, res) => {
   }
 };
 
-// GET /api/reports/purchases/monthly?year=2026
 const getMonthlyPurchases = async (req, res) => {
   try {
     const year = Number(req.query.year) || new Date().getFullYear();
@@ -461,7 +465,9 @@ const getMonthlyPurchases = async (req, res) => {
     const end = new Date(year, 11, 31, 23, 59, 59, 999);
 
     const data = await Purchase.aggregate([
-      { $match: { createdAt: { $gte: start, $lte: end }, status: 'completed' } },
+      {
+        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+      },
       {
         $group: {
           _id: { month: { $month: '$createdAt' } },
@@ -495,11 +501,10 @@ const getMonthlyPurchases = async (req, res) => {
   }
 };
 
-// GET /api/reports/purchases/supplier-wise?from=&to=&limit=20
 const getSupplierWisePurchases = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
-    const match = { status: 'completed' };
+    const match = { owner: req.user._id, status: 'completed' };
     if (from || to) {
       match.createdAt = {};
       if (from) match.createdAt.$gte = new Date(from);
@@ -529,11 +534,10 @@ const getSupplierWisePurchases = async (req, res) => {
   }
 };
 
-// GET /api/reports/purchases/product-wise?from=&to=&limit=20
 const getProductWisePurchases = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
-    const match = { status: 'completed' };
+    const match = { owner: req.user._id, status: 'completed' };
     if (from || to) {
       match.createdAt = {};
       if (from) match.createdAt.$gte = new Date(from);
@@ -563,11 +567,6 @@ const getProductWisePurchases = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// INVENTORY REPORTS
-// ─────────────────────────────────────────────
-
-// GET /api/reports/inventory/current?page=1&limit=20
 const getCurrentInventory = async (req, res) => {
   try {
     const { page = 1, limit = 20 } = req.query;
@@ -577,12 +576,12 @@ const getCurrentInventory = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     const [items, total] = await Promise.all([
-      Inventory.find()
+      Inventory.find({ owner: req.user._id })
         .populate('product', 'name sku sellingPrice purchasePrice category')
         .sort('-currentStock')
         .skip(skip)
         .limit(limitNum),
-      Inventory.countDocuments(),
+      Inventory.countDocuments({ owner: req.user._id }),
     ]);
 
     return res.json({
@@ -598,10 +597,10 @@ const getCurrentInventory = async (req, res) => {
   }
 };
 
-// GET /api/reports/inventory/value
 const getInventoryValue = async (req, res) => {
   try {
     const result = await Inventory.aggregate([
+      { $match: { owner: req.user._id } },
       {
         $group: {
           _id: null,
@@ -620,10 +619,10 @@ const getInventoryValue = async (req, res) => {
   }
 };
 
-// GET /api/reports/inventory/low-stock
 const getLowStockProducts = async (req, res) => {
   try {
     const items = await Inventory.find({
+      owner: req.user._id,
       $expr: { $lte: ['$currentStock', '$minimumStockLevel'] },
       currentStock: { $gt: 0 },
     })
@@ -636,10 +635,9 @@ const getLowStockProducts = async (req, res) => {
   }
 };
 
-// GET /api/reports/inventory/out-of-stock
 const getOutOfStockProducts = async (req, res) => {
   try {
-    const items = await Inventory.find({ currentStock: 0 })
+    const items = await Inventory.find({ owner: req.user._id, currentStock: 0 })
       .populate('product', 'name sku category sellingPrice')
       .sort('updatedAt');
 
@@ -649,12 +647,11 @@ const getOutOfStockProducts = async (req, res) => {
   }
 };
 
-// GET /api/reports/inventory/movements?product=&type=&from=&to=&page=&limit=
 const getStockMovements = async (req, res) => {
   try {
     const { product, type, from, to, page = 1, limit = 30 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
     if (product) query.product = product;
     if (type) query.type = type;
     if (from || to) {
@@ -690,18 +687,13 @@ const getStockMovements = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// FINANCIAL REPORTS
-// ─────────────────────────────────────────────
-
-// GET /api/reports/financial/profit?from=&to=
 const getProfitReport = async (req, res) => {
   try {
     const { from, to } = req.query;
 
-    const saleMatch = { status: 'completed' };
-    const purchaseMatch = { status: 'completed' };
-    const expenseMatch = { status: 'active' };
+    const saleMatch = { owner: req.user._id, status: 'completed' };
+    const purchaseMatch = { owner: req.user._id, status: 'completed' };
+    const expenseMatch = { owner: req.user._id, status: 'active' };
 
     if (from || to) {
       saleMatch.createdAt = {};
@@ -774,12 +766,11 @@ const getProfitReport = async (req, res) => {
   }
 };
 
-// GET /api/reports/financial/expenses?from=&to=
 const getExpenseReport = async (req, res) => {
   try {
     const { from, to } = req.query;
 
-    const match = { status: 'active' };
+    const match = { owner: req.user._id, status: 'active' };
     if (from || to) {
       match.expenseDate = {};
       if (from) match.expenseDate.$gte = new Date(from);
@@ -828,10 +819,12 @@ const getExpenseReport = async (req, res) => {
   }
 };
 
-// GET /api/reports/financial/receivables
 const getReceivables = async (req, res) => {
   try {
-    const customers = await Customer.find({ currentBalance: { $gt: 0 } })
+    const customers = await Customer.find({
+      owner: req.user._id,
+      currentBalance: { $gt: 0 },
+    })
       .select('name phone currentBalance creditLimit customerType')
       .sort('-currentBalance');
 
@@ -847,10 +840,12 @@ const getReceivables = async (req, res) => {
   }
 };
 
-// GET /api/reports/financial/payables
 const getPayables = async (req, res) => {
   try {
-    const suppliers = await Supplier.find({ currentBalance: { $gt: 0 } })
+    const suppliers = await Supplier.find({
+      owner: req.user._id,
+      currentBalance: { $gt: 0 },
+    })
       .select('name phone company currentBalance creditLimit')
       .sort('-currentBalance');
 
@@ -866,29 +861,31 @@ const getPayables = async (req, res) => {
   }
 };
 
-// GET /api/reports/financial/cash-flow?from=&to=
 const getCashFlow = async (req, res) => {
   try {
     const { from, to } = req.query;
 
-    const match = {};
+    const match = { owner: req.user._id };
     if (from || to) {
       match.createdAt = {};
       if (from) match.createdAt.$gte = new Date(from);
       if (to) match.createdAt.$lte = new Date(to);
     }
 
+    const CustomerLedger = require('../models/CustomerLedger');
+    const SupplierLedger = require('../models/SupplierLedger');
+
     const salesCash = await Sale.aggregate([
       { $match: { ...match, status: 'completed', paymentMethod: 'cash' } },
       { $group: { _id: null, total: { $sum: '$paidAmount' } } },
     ]);
 
-    const customerCash = await require('../models/CustomerLedger').aggregate([
+    const customerCash = await CustomerLedger.aggregate([
       { $match: { ...match, type: 'payment', paymentMethod: 'cash' } },
       { $group: { _id: null, total: { $sum: '$credit' } } },
     ]);
 
-    const supplierCash = await require('../models/SupplierLedger').aggregate([
+    const supplierCash = await SupplierLedger.aggregate([
       { $match: { ...match, type: 'payment', paymentMethod: 'cash' } },
       { $group: { _id: null, total: { $sum: '$debit' } } },
     ]);
@@ -927,9 +924,6 @@ const getCashFlow = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DASHBOARD (kept from previous version)
-// ─────────────────────────────────────────────
 const getDashboard = async (req, res) => {
   try {
     const todayStart = new Date();
@@ -955,44 +949,45 @@ const getDashboard = async (req, res) => {
       totalPayable,
     ] = await Promise.all([
       Sale.aggregate([
-        { $match: { createdAt: { $gte: todayStart }, status: 'completed' } },
+        { $match: { owner: req.user._id, createdAt: { $gte: todayStart }, status: 'completed' } },
         { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
       ]),
       Sale.aggregate([
-        { $match: { createdAt: { $gte: monthStart }, status: 'completed' } },
+        { $match: { owner: req.user._id, createdAt: { $gte: monthStart }, status: 'completed' } },
         { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
       ]),
       Purchase.aggregate([
-        { $match: { createdAt: { $gte: todayStart }, status: 'completed' } },
+        { $match: { owner: req.user._id, createdAt: { $gte: todayStart }, status: 'completed' } },
         { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
       ]),
       Purchase.aggregate([
-        { $match: { createdAt: { $gte: monthStart }, status: 'completed' } },
+        { $match: { owner: req.user._id, createdAt: { $gte: monthStart }, status: 'completed' } },
         { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
       ]),
-      Customer.countDocuments({ status: 'active' }),
-      Supplier.countDocuments({ status: 'active' }),
-      Product.countDocuments({ status: 'active' }),
+      Customer.countDocuments({ owner: req.user._id, status: 'active' }),
+      Supplier.countDocuments({ owner: req.user._id, status: 'active' }),
+      Product.countDocuments({ owner: req.user._id, status: 'active' }),
       Inventory.countDocuments({
+        owner: req.user._id,
         $expr: {
           $and: [{ $lte: ['$currentStock', '$minimumStockLevel'] }, { $gt: ['$currentStock', 0] }],
         },
       }),
-      Inventory.countDocuments({ currentStock: 0 }),
+      Inventory.countDocuments({ owner: req.user._id, currentStock: 0 }),
       Expense.aggregate([
-        { $match: { expenseDate: { $gte: todayStart }, status: 'active' } },
+        { $match: { owner: req.user._id, expenseDate: { $gte: todayStart }, status: 'active' } },
         { $group: { _id: null, total: { $sum: '$amount' } } },
       ]),
       Expense.aggregate([
-        { $match: { expenseDate: { $gte: monthStart }, status: 'active' } },
+        { $match: { owner: req.user._id, expenseDate: { $gte: monthStart }, status: 'active' } },
         { $group: { _id: null, total: { $sum: '$amount' } } },
       ]),
       Customer.aggregate([
-        { $match: { currentBalance: { $gt: 0 } } },
+        { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: '$currentBalance' } } },
       ]),
       Supplier.aggregate([
-        { $match: { currentBalance: { $gt: 0 } } },
+        { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: '$currentBalance' } } },
       ]),
     ]);
@@ -1024,10 +1019,7 @@ const getDashboard = async (req, res) => {
 };
 
 module.exports = {
-  // Dashboard
   getDashboard,
-
-  // Sales
   getSalesByPeriod,
   getDailySales,
   getWeeklySales,
@@ -1036,22 +1028,16 @@ module.exports = {
   getProductWiseSales,
   getCustomerWiseSales,
   getCategoryWiseSales,
-
-  // Purchases
   getPurchasesByPeriod,
   getDailyPurchases,
   getMonthlyPurchases,
   getSupplierWisePurchases,
   getProductWisePurchases,
-
-  // Inventory
   getCurrentInventory,
   getInventoryValue,
   getLowStockProducts,
   getOutOfStockProducts,
   getStockMovements,
-
-  // Financial
   getProfitReport,
   getExpenseReport,
   getReceivables,

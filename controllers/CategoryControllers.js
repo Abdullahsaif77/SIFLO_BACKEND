@@ -8,7 +8,10 @@ const createCategory = async (req, res) => {
       return res.status(400).json({ message: 'Name is required' });
     }
 
-    const existingCat = await Category.findOne({ name });
+    const existingCat = await Category.findOne({
+      owner: req.user._id,
+      name,
+    });
     if (existingCat) {
       return res.status(400).json({ message: 'Category already exists' });
     }
@@ -35,7 +38,7 @@ const getCategories = async (req, res) => {
   try {
     const { search, status, sort, page = 1, limit = 10 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (search) {
       query.$or = [
@@ -75,7 +78,10 @@ const getCategories = async (req, res) => {
 
 const getCategory = async (req, res) => {
   try {
-    const category = await Category.findById(req.params.id);
+    const category = await Category.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!category) {
       return res.status(404).json({ message: 'Category not found' });
@@ -103,10 +109,11 @@ const updateCategory = async (req, res) => {
       return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updatedCat = await Category.findByIdAndUpdate(categoryId, updateData, {
-      new: true,
-      runValidators: true,
-    });
+    const updatedCat = await Category.findOneAndUpdate(
+      { _id: categoryId, owner: req.user._id },
+      updateData,
+      { new: true, runValidators: true }
+    );
 
     if (!updatedCat) {
       return res.status(404).json({ message: 'Category not found' });
@@ -129,7 +136,10 @@ const updateCategory = async (req, res) => {
 
 const deleteCategory = async (req, res) => {
   try {
-    const deletedCat = await Category.findByIdAndDelete(req.params.id);
+    const deletedCat = await Category.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!deletedCat) {
       return res.status(404).json({ message: 'Category not found' });
@@ -156,6 +166,7 @@ const searchCategories = async (req, res) => {
     }
 
     const categories = await Category.find({
+      owner: req.user._id,
       $or: [{ name: { $regex: q, $options: 'i' } }, { description: { $regex: q, $options: 'i' } }],
     }).limit(20);
 

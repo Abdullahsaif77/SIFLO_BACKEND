@@ -11,10 +11,10 @@ const {
 } = require('../controllers/purchaseController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/get-purchases', getPurchases);
-router.get('/search-purhases', searchPurchases);
-router.get('/filter-purchases', filterPurchases);
-router.get('/get-purchase/:id', getPurchase);
+router.get('/get-purchases', authMiddleware, getPurchases);
+router.get('/search-purhases', authMiddleware, searchPurchases);
+router.get('/filter-purchases', authMiddleware, filterPurchases);
+router.get('/get-purchase/:id', authMiddleware, getPurchase);
 
 router.post('/create-purchase', authMiddleware, createPurchase);
 router.post('/:id/cancel-purchase', authMiddleware, cancelPurchase);

@@ -2,9 +2,6 @@ const Expense = require('../models/Expense');
 const ExpenseCategory = require('../models/ExpenseCategory');
 const getNextExpenseNumber = require('../utils/getNextExpenseNumber');
 
-// ─────────────────────────────────────────────
-// CREATE EXPENSE
-// ─────────────────────────────────────────────
 const createExpense = async (req, res) => {
   try {
     const {
@@ -25,7 +22,10 @@ const createExpense = async (req, res) => {
       return res.status(400).json({ message: 'Amount must be positive' });
     }
 
-    const cat = await ExpenseCategory.findById(category);
+    const cat = await ExpenseCategory.findOne({
+      _id: category,
+      owner: req.user._id,
+    });
     if (!cat) {
       return res.status(404).json({ message: 'Expense category not found' });
     }
@@ -33,6 +33,7 @@ const createExpense = async (req, res) => {
     const expenseNumber = await getNextExpenseNumber(req.user._id);
 
     const expense = await Expense.create({
+      owner: req.user._id,
       expenseNumber,
       category: cat._id,
       categoryName: cat.name,
@@ -57,10 +58,6 @@ const createExpense = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// LIST / FILTER / SEARCH / PAGINATE
-// GET /api/expenses?search=electric&category=id&paymentMethod=bank&from=...&to=...&page=1&limit=10
-// ─────────────────────────────────────────────
 const getExpenses = async (req, res) => {
   try {
     const {
@@ -77,7 +74,7 @@ const getExpenses = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (search) {
       query.$or = [
@@ -138,12 +135,12 @@ const getExpenses = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// GET SINGLE EXPENSE
-// ─────────────────────────────────────────────
 const getExpense = async (req, res) => {
   try {
-    const expense = await Expense.findById(req.params.id)
+    const expense = await Expense.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    })
       .populate('category', 'name description')
       .populate('createdBy', 'username email');
 
@@ -160,10 +157,6 @@ const getExpense = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// SEARCH EXPENSES (quick)
-// GET /api/expenses/search?q=electric
-// ─────────────────────────────────────────────
 const searchExpenses = async (req, res) => {
   try {
     const { q } = req.query;
@@ -173,6 +166,7 @@ const searchExpenses = async (req, res) => {
     }
 
     const expenses = await Expense.find({
+      owner: req.user._id,
       $or: [
         { description: { $regex: q, $options: 'i' } },
         { reference: { $regex: q, $options: 'i' } },
@@ -193,9 +187,6 @@ const searchExpenses = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// UPDATE EXPENSE
-// ─────────────────────────────────────────────
 const updateExpense = async (req, res) => {
   try {
     const { category, amount, paymentMethod, expenseDate, reference, description, notes } =
@@ -210,7 +201,10 @@ const updateExpense = async (req, res) => {
     if (notes !== undefined) updateData.notes = notes;
 
     if (category !== undefined) {
-      const cat = await ExpenseCategory.findById(category);
+      const cat = await ExpenseCategory.findOne({
+        _id: category,
+        owner: req.user._id,
+      });
       if (!cat) {
         return res.status(404).json({ message: 'Expense category not found' });
       }
@@ -222,10 +216,14 @@ const updateExpense = async (req, res) => {
       return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const expense = await Expense.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
-      runValidators: true,
-    });
+    const expense = await Expense.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
+      updateData,
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     if (!expense) {
       return res.status(404).json({ message: 'Expense not found' });
@@ -243,12 +241,12 @@ const updateExpense = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// DELETE EXPENSE (hard)
-// ─────────────────────────────────────────────
 const deleteExpense = async (req, res) => {
   try {
-    const expense = await Expense.findByIdAndDelete(req.params.id);
+    const expense = await Expense.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!expense) {
       return res.status(404).json({ message: 'Expense not found' });
@@ -266,13 +264,10 @@ const deleteExpense = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// CANCEL EXPENSE (soft)
-// ─────────────────────────────────────────────
 const cancelExpense = async (req, res) => {
   try {
-    const expense = await Expense.findByIdAndUpdate(
-      req.params.id,
+    const expense = await Expense.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'cancelled' },
       { new: true }
     );
@@ -293,15 +288,11 @@ const cancelExpense = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────
-// EXPENSE STATS (bonus)
-// GET /api/expenses/stats?from=...&to=...
-// ─────────────────────────────────────────────
 const getExpenseStats = async (req, res) => {
   try {
     const { from, to } = req.query;
 
-    const match = { status: 'active' };
+    const match = { owner: req.user._id, status: 'active' };
     if (from || to) {
       match.expenseDate = {};
       if (from) match.expenseDate.$gte = new Date(from);

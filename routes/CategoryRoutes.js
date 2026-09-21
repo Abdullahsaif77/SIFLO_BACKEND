@@ -11,9 +11,9 @@ const {
 } = require('../controllers/CategoryControllers');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-router.get('/getCategories', getCategories);
-router.get('/categories/search', searchCategories);
-router.get('/getCategory/:id', getCategory);
+router.get('/getCategories', authMiddleware, getCategories);
+router.get('/categories/search', authMiddleware, searchCategories);
+router.get('/getCategory/:id', authMiddleware, getCategory);
 
 router.post('/create-category', authMiddleware, createCategory);
 router.put('/update-category/:id', authMiddleware, updateCategory);

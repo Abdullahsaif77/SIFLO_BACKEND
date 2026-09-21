@@ -1,10 +1,8 @@
-// controllers/ProductsControllers.js
 const mongoose = require('mongoose');
 
 const Category = require('../models/Category');
 const Product = require('../models/products');
 
-// ---------- CREATE ----------
 const createProduct = async (req, res) => {
   try {
     const {
@@ -25,12 +23,15 @@ const createProduct = async (req, res) => {
       return res.status(400).json({ message: 'name, sku and category are required' });
     }
 
-    // Validate category — accepts ObjectId or category name
     let categoryDoc = null;
     if (mongoose.Types.ObjectId.isValid(category)) {
-      categoryDoc = await Category.findById(category);
+      categoryDoc = await Category.findOne({
+        _id: category,
+        owner: req.user._id,
+      });
     } else {
       categoryDoc = await Category.findOne({
+        owner: req.user._id,
         name: { $regex: `^${category.trim()}$`, $options: 'i' },
       });
     }
@@ -39,8 +40,10 @@ const createProduct = async (req, res) => {
       return res.status(400).json({ message: 'Invalid or unknown category' });
     }
 
-    // Duplicate SKU check
-    const existing = await Product.findOne({ sku: sku.toUpperCase() });
+    const existing = await Product.findOne({
+      owner: req.user._id,
+      sku: sku.toUpperCase(),
+    });
     if (existing) {
       return res.status(409).json({ message: 'SKU already exists' });
     }
@@ -74,7 +77,6 @@ const createProduct = async (req, res) => {
   }
 };
 
-// ---------- LIST ----------
 const getProducts = async (req, res) => {
   try {
     const {
@@ -91,9 +93,8 @@ const getProducts = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
-    // Text search — name, sku, brand
     if (search) {
       query.$or = [
         { name: { $regex: search, $options: 'i' } },
@@ -102,13 +103,16 @@ const getProducts = async (req, res) => {
       ];
     }
 
-    // Category filter — accepts ObjectId or name
     if (category) {
       let categoryDoc = null;
       if (mongoose.Types.ObjectId.isValid(category)) {
-        categoryDoc = await Category.findById(category).select('_id');
+        categoryDoc = await Category.findOne({
+          _id: category,
+          owner: req.user._id,
+        }).select('_id');
       } else {
         categoryDoc = await Category.findOne({
+          owner: req.user._id,
           name: { $regex: `^${category.trim()}$`, $options: 'i' },
         }).select('_id');
       }
@@ -132,14 +136,12 @@ const getProducts = async (req, res) => {
     if (status) query.status = status;
     if (unit) query.unit = unit;
 
-    // Price range (sellingPrice)
     if (minPrice || maxPrice) {
       query.sellingPrice = {};
       if (minPrice) query.sellingPrice.$gte = Number(minPrice);
       if (maxPrice) query.sellingPrice.$lte = Number(maxPrice);
     }
 
-    // Low stock — currentStock <= minimumStockLevel
     if (lowStock === 'true') {
       query.$expr = { $lte: ['$currentStock', '$minimumStockLevel'] };
     }
@@ -173,10 +175,12 @@ const getProducts = async (req, res) => {
   }
 };
 
-// ---------- SINGLE ----------
 const getProduct = async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id).populate('category', 'name description');
+    const product = await Product.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    }).populate('category', 'name description');
 
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
@@ -191,16 +195,15 @@ const getProduct = async (req, res) => {
   }
 };
 
-// ---------- UPDATE ----------
 const updateProduct = async (req, res) => {
   try {
     const updateData = { ...req.body };
 
-    // Uppercase SKU + duplicate check
     if (updateData.sku) {
       updateData.sku = updateData.sku.toUpperCase();
 
       const duplicate = await Product.findOne({
+        owner: req.user._id,
         sku: updateData.sku,
         _id: { $ne: req.params.id },
       });
@@ -210,13 +213,16 @@ const updateProduct = async (req, res) => {
       }
     }
 
-    // Resolve category if provided — accepts ObjectId or name
     if (updateData.category) {
       let categoryDoc = null;
       if (mongoose.Types.ObjectId.isValid(updateData.category)) {
-        categoryDoc = await Category.findById(updateData.category).select('_id');
+        categoryDoc = await Category.findOne({
+          _id: updateData.category,
+          owner: req.user._id,
+        }).select('_id');
       } else {
         categoryDoc = await Category.findOne({
+          owner: req.user._id,
           name: {
             $regex: `^${updateData.category.trim()}$`,
             $options: 'i',
@@ -231,10 +237,11 @@ const updateProduct = async (req, res) => {
       updateData.category = categoryDoc._id;
     }
 
-    const product = await Product.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
-      runValidators: true,
-    }).populate('category', 'name description');
+    const product = await Product.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
+      updateData,
+      { new: true, runValidators: true }
+    ).populate('category', 'name description');
 
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
@@ -252,10 +259,12 @@ const updateProduct = async (req, res) => {
   }
 };
 
-// ---------- DELETE ----------
 const deleteProduct = async (req, res) => {
   try {
-    const product = await Product.findByIdAndDelete(req.params.id);
+    const product = await Product.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
@@ -267,11 +276,10 @@ const deleteProduct = async (req, res) => {
   }
 };
 
-// ---------- DEACTIVATE ----------
 const deactivateProduct = async (req, res) => {
   try {
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
+    const product = await Product.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'inactive' },
       { new: true }
     ).populate('category', 'name description');
@@ -291,8 +299,8 @@ const deactivateProduct = async (req, res) => {
 
 const activateProduct = async (req, res) => {
   try {
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
+    const product = await Product.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'active' },
       { new: true }
     ).populate('category', 'name description');
@@ -310,7 +318,6 @@ const activateProduct = async (req, res) => {
   }
 };
 
-// ---------- SEARCH ----------
 const searchProducts = async (req, res) => {
   try {
     const { q } = req.query;
@@ -320,6 +327,7 @@ const searchProducts = async (req, res) => {
     }
 
     const products = await Product.find({
+      owner: req.user._id,
       $or: [
         { name: { $regex: q, $options: 'i' } },
         { sku: { $regex: q, $options: 'i' } },
