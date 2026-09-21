@@ -89,7 +89,7 @@ const createPurchase = async (req, res) => {
     if (paidAmount === 0) purchaseType = 'credit';
     else if (paidAmount < grandTotal) purchaseType = 'partial';
 
-    const invoiceNumber = await getNextPurchaseNumber();
+    const invoiceNumber = await getNextPurchaseNumber(req.user._id);
 
     const purchase = await Purchase.create({
       invoiceNumber,

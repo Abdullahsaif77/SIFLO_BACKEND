@@ -1,20 +1,28 @@
-const CashSession = require('../models/CashSession');
+// utils/generateSessionNumber.js
+const Counter = require('../models/Counter');
 
-async function generateSessionNumber() {
-  const year = new Date().getFullYear();
-  const prefix = `CS-${year}-`;
-
-  const last = await CashSession.findOne({
-    sessionNumber: { $regex: `^${prefix}` },
-  }).sort({ sessionNumber: -1 });
-
-  let next = 1;
-  if (last) {
-    const lastSeq = parseInt(last.sessionNumber.split('-')[2], 10);
-    if (!Number.isNaN(lastSeq)) next = lastSeq + 1;
+/**
+ * Atomically generates the next cash session number for a specific owner.
+ *
+ * @param {string|ObjectId} ownerId - The user the counter belongs to
+ * @returns {Promise<string>} e.g. "CS-2026-00001"
+ */
+async function generateSessionNumber(ownerId) {
+  if (!ownerId) {
+    throw new Error('ownerId is required to generate a session number');
   }
 
-  return `${prefix}${String(next).padStart(5, '0')}`;
+  const year = new Date().getFullYear();
+  const key = `cashsession-${year}`;
+
+  const counter = await Counter.findOneAndUpdate(
+    { owner: ownerId, key },
+    { $inc: { seq: 1 } },
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
+  );
+
+  const padded = String(counter.seq).padStart(5, '0');
+  return `CS-${year}-${padded}`;
 }
 
 module.exports = generateSessionNumber;

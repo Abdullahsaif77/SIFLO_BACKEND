@@ -31,7 +31,7 @@ const openSession = async (req, res) => {
         .json({ message: 'Opening cash must be greater than or equal to zero' });
     }
 
-    const sessionNumber = await generateSessionNumber();
+    const sessionNumber = await generateSessionNumber(req.user._id);
 
     const session = await CashSession.create({
       sessionNumber,

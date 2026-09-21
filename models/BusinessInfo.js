@@ -30,6 +30,12 @@ const businessInfoSchema = new mongoose.Schema(
       accountNumber: { type: String, trim: true, default: '' },
       iban: { type: String, trim: true, default: '' },
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
   },
   { timestamps: true }
 );

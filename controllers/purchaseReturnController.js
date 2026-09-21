@@ -110,7 +110,7 @@ const createPurchaseReturn = async (req, res) => {
     }
 
     // 4. Generate return number
-    const returnNumber = await getNextPurchaseReturnNumber();
+    const returnNumber = await getNextPurchaseReturnNumber(req.user._id);
 
     // 5. Create PurchaseReturn document
     const purchaseReturn = await PurchaseReturn.create({

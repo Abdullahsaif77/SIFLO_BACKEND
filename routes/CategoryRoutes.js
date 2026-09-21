@@ -12,7 +12,7 @@ const {
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
 router.get('/getCategories', getCategories);
-router.get('/search', searchCategories);
+router.get('/categories/search', searchCategories);
 router.get('/getCategory/:id', getCategory);
 
 router.post('/create-category', authMiddleware, createCategory);

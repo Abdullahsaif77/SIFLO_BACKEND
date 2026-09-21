@@ -140,7 +140,7 @@ const createSale = async (req, res) => {
     // ─────────────────────────────────────────
     // 6. Create sale
     // ─────────────────────────────────────────
-    const invoiceNumber = await getNextInvoiceNumber();
+    const invoiceNumber = await getNextInvoiceNumber(req.user._id);
 
     const sale = await Sale.create({
       invoiceNumber,

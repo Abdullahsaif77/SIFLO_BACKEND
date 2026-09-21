@@ -40,6 +40,12 @@ const backupLogSchema = new mongoose.Schema(
       enum: ['success', 'failed', 'in_progress'],
       default: 'in_progress',
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
 
     errorMessage: {
       type: String,

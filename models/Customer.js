@@ -1,43 +1,42 @@
-const mongoose = require("mongoose");
+const mongoose = require('mongoose');
 
 const customerSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: [true, "Customer name is required"],
+      required: [true, 'Customer name is required'],
       trim: true,
-      minlength: [2, "Name must be at least 2 characters"],
-      maxlength: [100, "Name cannot exceed 100 characters"],
+      minlength: [2, 'Name must be at least 2 characters'],
+      maxlength: [100, 'Name cannot exceed 100 characters'],
     },
 
     phone: {
       type: String,
-      required: [true, "Phone is required"],
+      required: [true, 'Phone is required'],
       trim: true,
-      unique: true,
-      match: [/^[0-9+\-\s]{7,20}$/, "Please provide a valid phone number"],
+      match: [/^[0-9+\-\s]{7,20}$/, 'Please provide a valid phone number'],
     },
 
     email: {
       type: String,
       trim: true,
       lowercase: true,
-      default: "",
-      match: [/^$|^[\w.-]+@[\w.-]+\.\w+$/, "Please provide a valid email"],
+      default: '',
+      match: [/^$|^[\w.-]+@[\w.-]+\.\w+$/, 'Please provide a valid email'],
     },
 
     address: {
       type: String,
       trim: true,
-      default: "",
-      maxlength: [300, "Address cannot exceed 300 characters"],
+      default: '',
+      maxlength: [300, 'Address cannot exceed 300 characters'],
     },
 
     notes: {
       type: String,
       trim: true,
-      default: "",
-      maxlength: [1000, "Notes cannot exceed 1000 characters"],
+      default: '',
+      maxlength: [1000, 'Notes cannot exceed 1000 characters'],
     },
 
     openingBalance: {
@@ -52,22 +51,29 @@ const customerSchema = new mongoose.Schema(
       default: 0,
     },
 
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+
     creditLimit: {
       type: Number,
       default: 0,
-      min: [0, "Credit limit cannot be negative"],
+      min: [0, 'Credit limit cannot be negative'],
     },
 
     customerType: {
       type: String,
-      enum: ["retail", "wholesale", "vip"],
-      default: "retail",
+      enum: ['retail', 'wholesale', 'vip'],
+      default: 'retail',
     },
 
     status: {
       type: String,
-      enum: ["active", "inactive"],
-      default: "active",
+      enum: ['active', 'inactive'],
+      default: 'active',
     },
 
     lastTransactionAt: {
@@ -78,22 +84,31 @@ const customerSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-customerSchema.virtual("outstandingBalance").get(function () {
+customerSchema.virtual('outstandingBalance').get(function () {
   return this.currentBalance > 0 ? this.currentBalance : 0;
 });
 
-customerSchema.virtual("advanceBalance").get(function () {
+customerSchema.virtual('advanceBalance').get(function () {
   return this.currentBalance < 0 ? Math.abs(this.currentBalance) : 0;
 });
 
-customerSchema.virtual("isOverCreditLimit").get(function () {
+customerSchema.virtual('isOverCreditLimit').get(function () {
   return this.creditLimit > 0 && this.currentBalance > this.creditLimit;
 });
 
-customerSchema.set("toJSON", { virtuals: true });
-customerSchema.set("toObject", { virtuals: true });
+customerSchema.set('toJSON', { virtuals: true });
+customerSchema.set('toObject', { virtuals: true });
 
-customerSchema.index({ name: "text", phone: "text", email: "text" });
-customerSchema.index({ status: 1 });
+// ---------- Indexes ----------
+// Text search — scoped per owner happens at query time
+customerSchema.index({ name: 'text', phone: 'text', email: 'text' });
 
-module.exports = mongoose.model("Customer", customerSchema);
+// Query helpers — always prefix with owner for multi-tenant efficiency
+customerSchema.index({ owner: 1, status: 1 });
+customerSchema.index({ owner: 1, customerType: 1 });
+customerSchema.index({ owner: 1, createdAt: -1 });
+
+// Prevent duplicate phone per owner (same person can't be added twice)
+customerSchema.index({ owner: 1, phone: 1 }, { unique: true });
+
+module.exports = mongoose.model('Customer', customerSchema);

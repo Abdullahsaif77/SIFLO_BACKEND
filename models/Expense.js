@@ -15,6 +15,13 @@ const expenseSchema = new mongoose.Schema(
       required: [true, 'Expense category is required'],
     },
 
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+
     categoryName: {
       type: String,
       trim: true,
@@ -72,9 +79,11 @@ const expenseSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-expenseSchema.index({ category: 1, expenseDate: -1 });
-expenseSchema.index({ expenseNumber: 1 });
-expenseSchema.index({ expenseDate: -1 });
-expenseSchema.index({ status: 1 });
+expenseSchema.index({ owner: 1, expenseNumber: 1 }, { unique: true });
+
+// Query helpers
+expenseSchema.index({ owner: 1, category: 1, expenseDate: -1 });
+expenseSchema.index({ owner: 1, expenseDate: -1 });
+expenseSchema.index({ owner: 1, status: 1 });
 
 module.exports = mongoose.model('Expense', expenseSchema);

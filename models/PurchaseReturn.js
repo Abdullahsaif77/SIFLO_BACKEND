@@ -74,6 +74,12 @@ const purchaseReturnSchema = new mongoose.Schema(
         message: 'Return must have at least one item',
       },
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
 
     totalReturnAmount: {
       type: Number,
@@ -135,5 +141,6 @@ const purchaseReturnSchema = new mongoose.Schema(
 purchaseReturnSchema.index({ purchase: 1, createdAt: -1 });
 purchaseReturnSchema.index({ supplier: 1, createdAt: -1 });
 purchaseReturnSchema.index({ returnNumber: 1 });
+purchaseReturnSchema.index({ owner: 1, returnNumber: 1 }, { unique: true });
 
 module.exports = mongoose.model('PurchaseReturn', purchaseReturnSchema);

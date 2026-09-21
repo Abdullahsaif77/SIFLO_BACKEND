@@ -30,7 +30,7 @@ const createExpense = async (req, res) => {
       return res.status(404).json({ message: 'Expense category not found' });
     }
 
-    const expenseNumber = await getNextExpenseNumber();
+    const expenseNumber = await getNextExpenseNumber(req.user._id);
 
     const expense = await Expense.create({
       expenseNumber,

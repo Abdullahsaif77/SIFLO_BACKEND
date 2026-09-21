@@ -61,6 +61,6 @@ app.use('/api', ProfitAndLossRoutes);
 app.use('/api', DashboardRoutes);
 app.use('/api', BackupRoutes);
 
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log('Server is running ', PORT);
 });

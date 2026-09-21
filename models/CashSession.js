@@ -1,3 +1,4 @@
+// models/CashSession.js
 const mongoose = require('mongoose');
 
 const cashSessionSchema = new mongoose.Schema(
@@ -5,7 +6,6 @@ const cashSessionSchema = new mongoose.Schema(
     sessionNumber: {
       type: String,
       required: true,
-      unique: true,
       trim: true,
       uppercase: true,
     },
@@ -21,6 +21,13 @@ const cashSessionSchema = new mongoose.Schema(
       required: true,
       min: [0, 'Opening cash cannot be negative'],
       default: 0,
+    },
+
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
     },
 
     totalCashSales: { type: Number, default: 0, min: 0 },
@@ -80,7 +87,22 @@ const cashSessionSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-cashSessionSchema.index({ sessionDate: -1 });
-cashSessionSchema.index({ status: 1 });
+// ---------- Indexes ----------
+// Session number is unique per owner, not globally
+cashSessionSchema.index({ owner: 1, sessionNumber: 1 }, { unique: true });
+
+// Query helpers — always prefix with owner
+cashSessionSchema.index({ owner: 1, sessionDate: -1 });
+cashSessionSchema.index({ owner: 1, status: 1 });
+
+// Find the currently open session for a user — only one at a time
+cashSessionSchema.index(
+  { owner: 1, status: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'open' },
+    name: 'one_open_session_per_owner',
+  }
+);
 
 module.exports = mongoose.model('CashSession', cashSessionSchema);

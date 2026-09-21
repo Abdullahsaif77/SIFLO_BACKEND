@@ -1,56 +1,62 @@
-const mongoose = require("mongoose");
+const mongoose = require('mongoose');
 
 const supplierSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: [true, "Supplier name is required"],
+      required: [true, 'Supplier name is required'],
       trim: true,
-      minlength: [2, "Name must be at least 2 characters"],
-      maxlength: [100, "Name cannot exceed 100 characters"],
+      minlength: [2, 'Name must be at least 2 characters'],
+      maxlength: [100, 'Name cannot exceed 100 characters'],
     },
 
     phone: {
       type: String,
-      required: [true, "Phone is required"],
+      required: [true, 'Phone is required'],
       trim: true,
-      unique: true,
-      match: [/^[0-9+\-\s]{7,20}$/, "Please provide a valid phone number"],
+      match: [/^[0-9+\-\s]{7,20}$/, 'Please provide a valid phone number'],
     },
 
     email: {
       type: String,
       trim: true,
       lowercase: true,
-      default: "",
-      match: [/^$|^[\w.-]+@[\w.-]+\.\w+$/, "Please provide a valid email"],
+      default: '',
+      match: [/^$|^[\w.-]+@[\w.-]+\.\w+$/, 'Please provide a valid email'],
     },
 
     address: {
       type: String,
       trim: true,
-      default: "",
-      maxlength: [300, "Address cannot exceed 300 characters"],
+      default: '',
+      maxlength: [300, 'Address cannot exceed 300 characters'],
     },
 
     notes: {
       type: String,
       trim: true,
-      default: "",
-      maxlength: [1000, "Notes cannot exceed 1000 characters"],
+      default: '',
+      maxlength: [1000, 'Notes cannot exceed 1000 characters'],
     },
 
     company: {
       type: String,
       trim: true,
-      default: "",
-      maxlength: [150, "Company name cannot exceed 150 characters"],
+      default: '',
+      maxlength: [150, 'Company name cannot exceed 150 characters'],
+    },
+
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
     },
 
     taxNumber: {
       type: String,
       trim: true,
-      default: "",
+      default: '',
     },
 
     openingBalance: {
@@ -68,19 +74,19 @@ const supplierSchema = new mongoose.Schema(
     creditLimit: {
       type: Number,
       default: 0,
-      min: [0, "Credit limit cannot be negative"],
+      min: [0, 'Credit limit cannot be negative'],
     },
 
     supplierType: {
       type: String,
-      enum: ["local", "international", "wholesale", "manufacturer"],
-      default: "local",
+      enum: ['local', 'international', 'wholesale', 'manufacturer'],
+      default: 'local',
     },
 
     status: {
       type: String,
-      enum: ["active", "inactive"],
-      default: "active",
+      enum: ['active', 'inactive'],
+      default: 'active',
     },
 
     lastTransactionAt: {
@@ -91,22 +97,40 @@ const supplierSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-supplierSchema.virtual("outstandingPayable").get(function () {
+supplierSchema.virtual('outstandingPayable').get(function () {
   return this.currentBalance > 0 ? this.currentBalance : 0;
 });
 
-supplierSchema.virtual("advancePaid").get(function () {
+supplierSchema.virtual('advancePaid').get(function () {
   return this.currentBalance < 0 ? Math.abs(this.currentBalance) : 0;
 });
 
-supplierSchema.virtual("isOverCreditLimit").get(function () {
+supplierSchema.virtual('isOverCreditLimit').get(function () {
   return this.creditLimit > 0 && this.currentBalance > this.creditLimit;
 });
 
-supplierSchema.set("toJSON", { virtuals: true });
-supplierSchema.set("toObject", { virtuals: true });
+supplierSchema.set('toJSON', { virtuals: true });
+supplierSchema.set('toObject', { virtuals: true });
 
-supplierSchema.index({ name: "text", phone: "text", email: "text" });
-supplierSchema.index({ status: 1 });
+// ---------- Indexes ----------
+// Text search — scoped per owner at query time
+supplierSchema.index({ name: 'text', phone: 'text', email: 'text', company: 'text' });
 
-module.exports = mongoose.model("Supplier", supplierSchema);
+// Query helpers — always prefix with owner for multi-tenant efficiency
+supplierSchema.index({ owner: 1, status: 1 });
+supplierSchema.index({ owner: 1, supplierType: 1 });
+supplierSchema.index({ owner: 1, createdAt: -1 });
+
+// Prevent duplicate phone per owner
+supplierSchema.index({ owner: 1, phone: 1 }, { unique: true });
+
+// Optional: prevent duplicate taxNumber per owner (only when non-empty)
+supplierSchema.index(
+  { owner: 1, taxNumber: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { taxNumber: { $type: 'string', $ne: '' } },
+  }
+);
+
+module.exports = mongoose.model('Supplier', supplierSchema);

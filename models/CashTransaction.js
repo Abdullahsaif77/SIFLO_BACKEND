@@ -23,6 +23,12 @@ const cashTransactionSchema = new mongoose.Schema(
       required: true,
       enum: ['in', 'out'],
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
 
     amount: {
       type: Number,

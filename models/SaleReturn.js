@@ -48,6 +48,12 @@ const saleReturnSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
 
     customer: {
       type: mongoose.Schema.Types.ObjectId,
@@ -135,5 +141,6 @@ const saleReturnSchema = new mongoose.Schema(
 saleReturnSchema.index({ sale: 1, createdAt: -1 });
 saleReturnSchema.index({ customer: 1, createdAt: -1 });
 saleReturnSchema.index({ returnNumber: 1 });
+saleReturnSchema.index({ owner: 1, returnNumber: 1 }, { unique: true });
 
 module.exports = mongoose.model('SaleReturn', saleReturnSchema);

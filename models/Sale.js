@@ -172,6 +172,12 @@ const saleSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
 
     status: {
       type: String,
@@ -188,5 +194,6 @@ saleSchema.index({ paymentStatus: 1 });
 saleSchema.index({ createdAt: -1 });
 saleSchema.index({ createdAt: -1, status: 1 });
 saleSchema.index({ 'items.product': 1 });
+saleSchema.index({ owner: 1, invoiceNumber: 1 }, { unique: true });
 
 module.exports = mongoose.model('Sale', saleSchema);

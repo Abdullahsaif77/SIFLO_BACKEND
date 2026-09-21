@@ -146,7 +146,7 @@ const createReturn = async (req, res) => {
     }
 
     // 4. Generate return number
-    const returnNumber = await getNextReturnNumber();
+    const returnNumber = await getNextReturnNumber(req.user._id);
 
     // 5. Create SaleReturn document
     const saleReturn = await SaleReturn.create({

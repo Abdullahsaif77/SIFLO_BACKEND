@@ -17,6 +17,13 @@ const expenseCategorySchema = new mongoose.Schema(
       maxlength: [500, 'Description cannot exceed 500 characters'],
     },
 
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+
     status: {
       type: String,
       enum: ['active', 'inactive'],
@@ -26,6 +33,10 @@ const expenseCategorySchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-expenseCategorySchema.index({ name: 1 });
+// Compound unique index — name is unique per owner, not globally
+expenseCategorySchema.index({ owner: 1, name: 1 }, { unique: true });
+
+// Query helper — list categories by owner + status
+expenseCategorySchema.index({ owner: 1, status: 1 });
 
 module.exports = mongoose.model('ExpenseCategory', expenseCategorySchema);

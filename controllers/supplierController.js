@@ -1,5 +1,6 @@
 const Supplier = require('../models/Supplier');
 const SupplierLedger = require('../models/SupplierLedger');
+const getNextPaymentNumber = require('../utils/getNextPaymentNumber');
 
 // ─────────────────────────────────────────────
 // CREATE SUPPLIER
@@ -23,7 +24,10 @@ const createSupplier = async (req, res) => {
       return res.status(400).json({ message: 'Name and phone are required' });
     }
 
-    const existingSupplier = await Supplier.findOne({ phone });
+    const existingSupplier = await Supplier.findOne({
+      owner: req.user._id,
+      phone,
+    });
     if (existingSupplier) {
       return res.status(409).json({ message: 'Supplier with this phone already exists' });
     }
@@ -31,6 +35,7 @@ const createSupplier = async (req, res) => {
     const opening = Number(openingBalance) || 0;
 
     const supplier = await Supplier.create({
+      owner: req.user._id,
       name,
       phone,
       email,
@@ -46,13 +51,14 @@ const createSupplier = async (req, res) => {
 
     if (opening !== 0) {
       await SupplierLedger.create({
+        owner: req.user._id,
         supplier: supplier._id,
         type: 'opening',
         debit: opening < 0 ? Math.abs(opening) : 0,
         credit: opening > 0 ? opening : 0,
         balanceAfter: opening,
         description: 'Opening balance',
-        performedBy: req.user ? req.user._id : null,
+        performedBy: req.user._id,
       });
     }
 
@@ -69,13 +75,13 @@ const createSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// GET SUPPLIERS (list + filter + sort + paginate)
+// GET SUPPLIERS
 // ─────────────────────────────────────────────
 const getSuppliers = async (req, res) => {
   try {
     const { search, status, supplierType, sort, page = 1, limit = 10 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (search) {
       query.$or = [
@@ -119,7 +125,10 @@ const getSuppliers = async (req, res) => {
 // ─────────────────────────────────────────────
 const getSupplier = async (req, res) => {
   try {
-    const supplier = await Supplier.findById(req.params.id);
+    const supplier = await Supplier.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
@@ -168,10 +177,11 @@ const updateSupplier = async (req, res) => {
       return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updatedSupplier = await Supplier.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
-      runValidators: true,
-    });
+    const updatedSupplier = await Supplier.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
+      updateData,
+      { new: true, runValidators: true }
+    );
 
     if (!updatedSupplier) {
       return res.status(404).json({ message: 'Supplier not found' });
@@ -193,11 +203,14 @@ const updateSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// DELETE SUPPLIER (hard delete)
+// DELETE SUPPLIER
 // ─────────────────────────────────────────────
 const deleteSupplier = async (req, res) => {
   try {
-    const deletedSupplier = await Supplier.findByIdAndDelete(req.params.id);
+    const deletedSupplier = await Supplier.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!deletedSupplier) {
       return res.status(404).json({ message: 'Supplier not found' });
@@ -216,12 +229,12 @@ const deleteSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// DEACTIVATE SUPPLIER (soft delete)
+// DEACTIVATE / ACTIVATE
 // ─────────────────────────────────────────────
 const deactivateSupplier = async (req, res) => {
   try {
-    const supplier = await Supplier.findByIdAndUpdate(
-      req.params.id,
+    const supplier = await Supplier.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'inactive' },
       { new: true }
     );
@@ -244,8 +257,8 @@ const deactivateSupplier = async (req, res) => {
 
 const activateSupplier = async (req, res) => {
   try {
-    const supplier = await Supplier.findByIdAndUpdate(
-      req.params.id,
+    const supplier = await Supplier.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'active' },
       { new: true }
     );
@@ -278,6 +291,7 @@ const searchSuppliers = async (req, res) => {
     }
 
     const suppliers = await Supplier.find({
+      owner: req.user._id,
       $or: [
         { name: { $regex: q, $options: 'i' } },
         { phone: { $regex: q, $options: 'i' } },
@@ -307,7 +321,7 @@ const getPurchaseHistory = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { supplier: supplierId, type: 'purchase' };
+    const query = { owner: req.user._id, supplier: supplierId, type: 'purchase' };
 
     const [purchases, total] = await Promise.all([
       SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
@@ -340,7 +354,7 @@ const getPayments = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { supplier: supplierId, type: 'payment' };
+    const query = { owner: req.user._id, supplier: supplierId, type: 'payment' };
 
     const [payments, total] = await Promise.all([
       SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
@@ -373,7 +387,7 @@ const getReturns = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { supplier: supplierId, type: 'return' };
+    const query = { owner: req.user._id, supplier: supplierId, type: 'return' };
 
     const [returns, total] = await Promise.all([
       SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
@@ -399,7 +413,10 @@ const getReturns = async (req, res) => {
 // ─────────────────────────────────────────────
 const getOutstandingBalance = async (req, res) => {
   try {
-    const supplier = await Supplier.findById(req.params.supplierId);
+    const supplier = await Supplier.findOne({
+      _id: req.params.supplierId,
+      owner: req.user._id,
+    });
 
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
@@ -423,20 +440,22 @@ const getOutstandingBalance = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER STATEMENT (by date range)
-// GET /api/suppliers/:supplierId/statement?from=2025-09-01&to=2025-09-30
+// SUPPLIER STATEMENT
 // ─────────────────────────────────────────────
 const getStatement = async (req, res) => {
   try {
     const { supplierId } = req.params;
     const { from, to } = req.query;
 
-    const supplier = await Supplier.findById(supplierId);
+    const supplier = await Supplier.findOne({
+      _id: supplierId,
+      owner: req.user._id,
+    });
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
     }
 
-    const query = { supplier: supplierId };
+    const query = { owner: req.user._id, supplier: supplierId };
 
     if (from || to) {
       query.transactionDate = {};
@@ -476,14 +495,14 @@ const getStatement = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER LEDGER (all entries, paginated)
+// SUPPLIER LEDGER
 // ─────────────────────────────────────────────
 const getLedger = async (req, res) => {
   try {
     const { supplierId } = req.params;
     const { type, page = 1, limit = 30 } = req.query;
 
-    const query = { supplier: supplierId };
+    const query = { owner: req.user._id, supplier: supplierId };
     if (type) query.type = type;
 
     const pageNum = Math.max(1, Number(page));
@@ -516,6 +535,9 @@ const getLedger = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// SUPPLIER PAYMENT (make payment)
+// ─────────────────────────────────────────────
 const supplierPayments = async (req, res) => {
   try {
     const {
@@ -535,7 +557,10 @@ const supplierPayments = async (req, res) => {
       return res.status(400).json({ message: 'Payment amount must be positive' });
     }
 
-    const supplier = await Supplier.findById(supplierId);
+    const supplier = await Supplier.findOne({
+      _id: supplierId,
+      owner: req.user._id,
+    });
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
     }
@@ -553,17 +578,21 @@ const supplierPayments = async (req, res) => {
     supplier.lastTransactionAt = new Date();
     await supplier.save();
 
+    // ✅ Generate proper payment number
+    const paymentNumber = reference || (await getNextPaymentNumber(req.user._id));
+
     const ledgerEntry = await SupplierLedger.create({
+      owner: req.user._id,
       supplier: supplier._id,
       type: 'payment',
-      debit: amount, // payment reduces what you owe
+      debit: amount,
       credit: 0,
       balanceAfter: newBalance,
-      reference: reference || `PAY-${Date.now()}`,
+      reference: paymentNumber,
       referenceId: null,
-      description: description || 'Supplier payment',
+      description: description || `Supplier payment ${paymentNumber}`,
       paymentMethod,
-      performedBy: req.user ? req.user._id : null,
+      performedBy: req.user._id,
       transactionDate: paymentDate ? new Date(paymentDate) : new Date(),
     });
 
@@ -592,12 +621,16 @@ const supplierPayments = async (req, res) => {
     return res.status(500).json({ message: error.message });
   }
 };
+
+// ─────────────────────────────────────────────
+// SUPPLIER PAYMENT HISTORY
+// ─────────────────────────────────────────────
 const getSupplierPaymentHistory = async (req, res) => {
   try {
     const { supplierId } = req.params;
     const { paymentMethod, from, to, page = 1, limit = 20 } = req.query;
 
-    const query = { supplier: supplierId, type: 'payment' };
+    const query = { owner: req.user._id, supplier: supplierId, type: 'payment' };
 
     if (paymentMethod) query.paymentMethod = paymentMethod;
 
@@ -639,11 +672,18 @@ const getSupplierPaymentHistory = async (req, res) => {
     return res.status(500).json({ message: error.message });
   }
 };
+
+// ─────────────────────────────────────────────
+// UNDO SUPPLIER PAYMENT
+// ─────────────────────────────────────────────
 const undoSupplierPayment = async (req, res) => {
   try {
     const paymentId = req.params.paymentId;
 
-    const payment = await SupplierLedger.findById(paymentId);
+    const payment = await SupplierLedger.findOne({
+      _id: paymentId,
+      owner: req.user._id,
+    });
     if (!payment) {
       return res.status(404).json({ message: 'Payment entry not found' });
     }
@@ -654,28 +694,30 @@ const undoSupplierPayment = async (req, res) => {
       });
     }
 
-    const supplier = await Supplier.findById(payment.supplier);
+    const supplier = await Supplier.findOne({
+      _id: payment.supplier,
+      owner: req.user._id,
+    });
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
     }
 
-    // Add back what was paid — you owe supplier again
     supplier.currentBalance += payment.debit;
     supplier.lastTransactionAt = new Date();
     await supplier.save();
 
-    // New reversing entry (never edit the original)
     await SupplierLedger.create({
+      owner: req.user._id,
       supplier: supplier._id,
       type: 'adjustment',
       debit: 0,
-      credit: payment.debit, // flip: payment was debit, undo is credit
+      credit: payment.debit,
       balanceAfter: supplier.currentBalance,
       reference: payment.reference,
       referenceId: payment._id,
       description: `Undo payment ${payment.reference}`,
       paymentMethod: payment.paymentMethod,
-      performedBy: req.user ? req.user._id : null,
+      performedBy: req.user._id,
     });
 
     return res.json({
@@ -693,19 +735,21 @@ const undoSupplierPayment = async (req, res) => {
 
 // ─────────────────────────────────────────────
 // SUPPLIER LEDGER SUMMARY
-// GET /api/suppliers/:supplierId/ledger-summary
 // ─────────────────────────────────────────────
 const getSupplierLedgerSummary = async (req, res) => {
   try {
     const { supplierId } = req.params;
 
-    const supplier = await Supplier.findById(supplierId);
+    const supplier = await Supplier.findOne({
+      _id: supplierId,
+      owner: req.user._id,
+    });
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
     }
 
     const result = await SupplierLedger.aggregate([
-      { $match: { supplier: supplier._id } },
+      { $match: { owner: req.user._id, supplier: supplier._id } },
       {
         $group: {
           _id: null,
@@ -770,20 +814,22 @@ const getSupplierLedgerSummary = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER BALANCE HISTORY (for charts)
-// GET /api/suppliers/:supplierId/balance-history?from=&to=
+// SUPPLIER BALANCE HISTORY
 // ─────────────────────────────────────────────
 const getSupplierBalanceHistory = async (req, res) => {
   try {
     const { supplierId } = req.params;
     const { from, to } = req.query;
 
-    const supplier = await Supplier.findById(supplierId);
+    const supplier = await Supplier.findOne({
+      _id: supplierId,
+      owner: req.user._id,
+    });
     if (!supplier) {
       return res.status(404).json({ message: 'Supplier not found' });
     }
 
-    const query = { supplier: supplierId };
+    const query = { owner: req.user._id, supplier: supplierId };
     if (from || to) {
       query.transactionDate = {};
       if (from) query.transactionDate.$gte = new Date(from);

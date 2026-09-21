@@ -15,6 +15,7 @@ const exportAll = async (req, res) => {
     type: 'export',
     mode: 'merge',
     status: 'in_progress',
+    owner: req.user._id,
     performedBy: req.user ? req.user._id : null,
   });
 
@@ -76,6 +77,7 @@ const importAll = async (req, res) => {
     type: 'import',
     mode: 'merge',
     status: 'in_progress',
+    owner: req.user._id,
     performedBy: req.user ? req.user._id : null,
   });
 

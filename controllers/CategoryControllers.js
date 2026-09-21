@@ -1,30 +1,31 @@
-const Category = require("../models/Category");
+const Category = require('../models/Category');
 
 const createCategory = async (req, res) => {
   try {
     const { name, description } = req.body;
 
     if (!name) {
-      return res.status(400).json({ message: "Name is required" });
+      return res.status(400).json({ message: 'Name is required' });
     }
 
     const existingCat = await Category.findOne({ name });
     if (existingCat) {
-      return res.status(400).json({ message: "Category already exists" });
+      return res.status(400).json({ message: 'Category already exists' });
     }
 
     const newCategory = await Category.create({
       name,
       description,
+      owner: req.user._id,
     });
 
     return res.status(201).json({
-      message: "Category created successfully",
+      message: 'Category created successfully',
       category: newCategory,
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res.status(409).json({ message: "Category name already exists" });
+      return res.status(409).json({ message: 'Category name already exists' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -38,8 +39,8 @@ const getCategories = async (req, res) => {
 
     if (search) {
       query.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
+        { name: { $regex: search, $options: 'i' } },
+        { description: { $regex: search, $options: 'i' } },
       ];
     }
 
@@ -47,7 +48,7 @@ const getCategories = async (req, res) => {
       query.status = status;
     }
 
-    const sortBy = sort ? sort.split(",").join(" ") : "-createdAt";
+    const sortBy = sort ? sort.split(',').join(' ') : '-createdAt';
 
     const pageNum = Math.max(1, Number(page));
     const limitNum = Math.max(1, Number(limit));
@@ -59,7 +60,7 @@ const getCategories = async (req, res) => {
     ]);
 
     return res.json({
-      message: "Categories fetched successfully",
+      message: 'Categories fetched successfully',
       total,
       page: pageNum,
       limit: limitNum,
@@ -77,13 +78,13 @@ const getCategory = async (req, res) => {
     const category = await Category.findById(req.params.id);
 
     if (!category) {
-      return res.status(404).json({ message: "Category not found" });
+      return res.status(404).json({ message: 'Category not found' });
     }
 
     return res.json({ category });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid category ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid category ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -99,29 +100,28 @@ const updateCategory = async (req, res) => {
     if (description !== undefined) updateData.description = description;
 
     if (Object.keys(updateData).length === 0) {
-      return res.status(400).json({ message: "No fields to update" });
+      return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updatedCat = await Category.findByIdAndUpdate(
-      categoryId,
-      updateData,
-      { new: true, runValidators: true }
-    );
+    const updatedCat = await Category.findByIdAndUpdate(categoryId, updateData, {
+      new: true,
+      runValidators: true,
+    });
 
     if (!updatedCat) {
-      return res.status(404).json({ message: "Category not found" });
+      return res.status(404).json({ message: 'Category not found' });
     }
 
     return res.json({
-      message: "Category updated successfully",
+      message: 'Category updated successfully',
       category: updatedCat,
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res.status(409).json({ message: "Category name already exists" });
+      return res.status(409).json({ message: 'Category name already exists' });
     }
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid category ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid category ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -132,16 +132,16 @@ const deleteCategory = async (req, res) => {
     const deletedCat = await Category.findByIdAndDelete(req.params.id);
 
     if (!deletedCat) {
-      return res.status(404).json({ message: "Category not found" });
+      return res.status(404).json({ message: 'Category not found' });
     }
 
     return res.json({
-      message: "Category deleted successfully",
+      message: 'Category deleted successfully',
       category: deletedCat,
     });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid category ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid category ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -156,10 +156,7 @@ const searchCategories = async (req, res) => {
     }
 
     const categories = await Category.find({
-      $or: [
-        { name: { $regex: q, $options: "i" } },
-        { description: { $regex: q, $options: "i" } },
-      ],
+      $or: [{ name: { $regex: q, $options: 'i' } }, { description: { $regex: q, $options: 'i' } }],
     }).limit(20);
 
     return res.json({

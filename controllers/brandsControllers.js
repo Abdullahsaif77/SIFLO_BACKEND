@@ -1,4 +1,4 @@
-const Brand = require("../models/brand");
+const Brand = require('../models/brand');
 
 // CREATE BRAND
 const createBrand = async (req, res) => {
@@ -6,27 +6,28 @@ const createBrand = async (req, res) => {
     const { name, description, logo } = req.body;
 
     if (!name) {
-      return res.status(400).json({ message: "Name is required" });
+      return res.status(400).json({ message: 'Name is required' });
     }
 
     const existingBrand = await Brand.findOne({ name });
     if (existingBrand) {
-      return res.status(400).json({ message: "Brand already exists" });
+      return res.status(400).json({ message: 'Brand already exists' });
     }
 
     const newBrand = await Brand.create({
       name,
       description,
       logo,
+      owner: req.user._id,
     });
 
     return res.status(201).json({
-      message: "Brand created successfully",
+      message: 'Brand created successfully',
       brand: newBrand,
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res.status(409).json({ message: "Brand name already exists" });
+      return res.status(409).json({ message: 'Brand name already exists' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -42,8 +43,8 @@ const getBrands = async (req, res) => {
 
     if (search) {
       query.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
+        { name: { $regex: search, $options: 'i' } },
+        { description: { $regex: search, $options: 'i' } },
       ];
     }
 
@@ -51,7 +52,7 @@ const getBrands = async (req, res) => {
       query.status = status;
     }
 
-    const sortBy = sort ? sort.split(",").join(" ") : "-createdAt";
+    const sortBy = sort ? sort.split(',').join(' ') : '-createdAt';
 
     const pageNum = Math.max(1, Number(page));
     const limitNum = Math.max(1, Number(limit));
@@ -63,7 +64,7 @@ const getBrands = async (req, res) => {
     ]);
 
     return res.json({
-      message: "Brands fetched successfully",
+      message: 'Brands fetched successfully',
       total,
       page: pageNum,
       limit: limitNum,
@@ -83,13 +84,13 @@ const getBrand = async (req, res) => {
     const brand = await Brand.findById(req.params.id);
 
     if (!brand) {
-      return res.status(404).json({ message: "Brand not found" });
+      return res.status(404).json({ message: 'Brand not found' });
     }
 
     return res.json({ brand });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid brand ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid brand ID' });
     }
     return res.status(500).json({ message: error.message });
   }
@@ -106,34 +107,32 @@ const updateBrand = async (req, res) => {
     if (logo !== undefined) updateData.logo = logo;
 
     if (Object.keys(updateData).length === 0) {
-      return res.status(400).json({ message: "No fields to update" });
+      return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updatedBrand = await Brand.findByIdAndUpdate(
-      req.params.id,
-      updateData,
-      { new: true, runValidators: true }
-    );
+    const updatedBrand = await Brand.findByIdAndUpdate(req.params.id, updateData, {
+      new: true,
+      runValidators: true,
+    });
 
     if (!updatedBrand) {
-      return res.status(404).json({ message: "Brand not found" });
+      return res.status(404).json({ message: 'Brand not found' });
     }
 
     return res.json({
-      message: "Brand updated successfully",
+      message: 'Brand updated successfully',
       brand: updatedBrand,
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res.status(409).json({ message: "Brand name already exists" });
+      return res.status(409).json({ message: 'Brand name already exists' });
     }
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid brand ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid brand ID' });
     }
     return res.status(500).json({ message: error.message });
   }
 };
-
 
 // DELETE BRAND (hard delete)
 const deleteBrand = async (req, res) => {
@@ -141,21 +140,20 @@ const deleteBrand = async (req, res) => {
     const deletedBrand = await Brand.findByIdAndDelete(req.params.id);
 
     if (!deletedBrand) {
-      return res.status(404).json({ message: "Brand not found" });
+      return res.status(404).json({ message: 'Brand not found' });
     }
 
     return res.json({
-      message: "Brand deleted successfully",
+      message: 'Brand deleted successfully',
       brand: deletedBrand,
     });
   } catch (error) {
-    if (error.kind === "ObjectId") {
-      return res.status(400).json({ message: "Invalid brand ID" });
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid brand ID' });
     }
     return res.status(500).json({ message: error.message });
   }
 };
-
 
 module.exports = {
   createBrand,

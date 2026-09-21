@@ -1,23 +1,17 @@
-const mongoose = require("mongoose");
+const mongoose = require('mongoose');
 
 const customerLedgerSchema = new mongoose.Schema(
   {
     customer: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: "Customer",
+      ref: 'Customer',
       required: true,
     },
 
     type: {
       type: String,
       required: true,
-      enum: [
-        "opening",       
-        "sale",         
-        "payment",      
-        "return",       
-        "adjustment",    
-      ],
+      enum: ['opening', 'sale', 'payment', 'return', 'adjustment'],
     },
 
     // debit = increases what customer owes (sale)
@@ -32,6 +26,12 @@ const customerLedgerSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
 
     balanceAfter: {
       type: Number,
@@ -42,7 +42,7 @@ const customerLedgerSchema = new mongoose.Schema(
     reference: {
       type: String,
       trim: true,
-      default: "", // invoice #, payment #, return #
+      default: '', // invoice #, payment #, return #
     },
 
     referenceId: {
@@ -53,18 +53,18 @@ const customerLedgerSchema = new mongoose.Schema(
     description: {
       type: String,
       trim: true,
-      default: "",
+      default: '',
     },
 
     paymentMethod: {
       type: String,
-      enum: ["cash", "card", "bank", "credit", "other", null],
+      enum: ['cash', 'card', 'bank', 'credit', 'other', null],
       default: null,
     },
 
     performedBy: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+      ref: 'User',
       default: null,
     },
 
@@ -79,4 +79,4 @@ const customerLedgerSchema = new mongoose.Schema(
 customerLedgerSchema.index({ customer: 1, transactionDate: -1 });
 customerLedgerSchema.index({ type: 1 });
 
-module.exports = mongoose.model("CustomerLedger", customerLedgerSchema);
+module.exports = mongoose.model('CustomerLedger', customerLedgerSchema);

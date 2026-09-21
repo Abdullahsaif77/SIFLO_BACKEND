@@ -22,10 +22,10 @@ router.get('/low-stock', getLowStock);
 router.get('/out-of-stock', getOutOfStock);
 router.get('/total-quantity', getTotalQuantity);
 router.get('/valuation', getInventoryValuation);
-router.get('/product/:productId', getInventoryByProduct);
-router.get('/history/:productId', getStockHistory);
+router.get('/inventory/product/:productId', getInventoryByProduct);
+router.get('/inventory/history/:productId', getStockHistory);
 
 // Stock operations
-router.post('/adjust', authMiddleware, adjustStock);
+router.post('/inventory/adjust', authMiddleware, adjustStock);
 
 module.exports = router;

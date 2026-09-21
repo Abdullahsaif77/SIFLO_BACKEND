@@ -67,6 +67,12 @@ const purchaseSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
 
     items: {
       type: [purchaseItemSchema],
@@ -163,5 +169,6 @@ purchaseSchema.index({ supplier: 1, createdAt: -1 });
 purchaseSchema.index({ invoiceNumber: 1 });
 purchaseSchema.index({ paymentStatus: 1 });
 purchaseSchema.index({ createdAt: -1 });
+purchaseSchema.index({ owner: 1, invoiceNumber: 1 }, { unique: true });
 
 module.exports = mongoose.model('Purchase', purchaseSchema);

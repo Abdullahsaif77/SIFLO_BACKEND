@@ -1,5 +1,6 @@
 const Customer = require('../models/Customer');
 const CustomerLedger = require('../models/CustomerLedger');
+const getNextPaymentNumber = require('../utils/getNextPaymentNumber');
 
 // ─────────────────────────────────────────────
 // CREATE CUSTOMER
@@ -13,7 +14,10 @@ const createCustomer = async (req, res) => {
       return res.status(400).json({ message: 'Name and phone are required' });
     }
 
-    const existingCustomer = await Customer.findOne({ phone });
+    const existingCustomer = await Customer.findOne({
+      owner: req.user._id,
+      phone,
+    });
     if (existingCustomer) {
       return res.status(409).json({ message: 'Customer with this phone already exists' });
     }
@@ -21,6 +25,7 @@ const createCustomer = async (req, res) => {
     const opening = Number(openingBalance) || 0;
 
     const customer = await Customer.create({
+      owner: req.user._id,
       name,
       phone,
       email,
@@ -32,16 +37,16 @@ const createCustomer = async (req, res) => {
       customerType,
     });
 
-    // Log opening balance as a ledger entry
     if (opening !== 0) {
       await CustomerLedger.create({
+        owner: req.user._id,
         customer: customer._id,
         type: 'opening',
         debit: opening > 0 ? opening : 0,
         credit: opening < 0 ? Math.abs(opening) : 0,
         balanceAfter: opening,
         description: 'Opening balance',
-        performedBy: req.user ? req.user._id : null,
+        performedBy: req.user._id,
       });
     }
 
@@ -64,7 +69,7 @@ const getCustomers = async (req, res) => {
   try {
     const { search, status, customerType, sort, page = 1, limit = 10 } = req.query;
 
-    const query = {};
+    const query = { owner: req.user._id };
 
     if (search) {
       query.$or = [
@@ -107,7 +112,10 @@ const getCustomers = async (req, res) => {
 // ─────────────────────────────────────────────
 const getCustomer = async (req, res) => {
   try {
-    const customer = await Customer.findById(req.params.id);
+    const customer = await Customer.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
@@ -144,10 +152,11 @@ const updateCustomer = async (req, res) => {
       return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updatedCustomer = await Customer.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
-      runValidators: true,
-    });
+    const updatedCustomer = await Customer.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
+      updateData,
+      { new: true, runValidators: true }
+    );
 
     if (!updatedCustomer) {
       return res.status(404).json({ message: 'Customer not found' });
@@ -173,7 +182,10 @@ const updateCustomer = async (req, res) => {
 // ─────────────────────────────────────────────
 const deleteCustomer = async (req, res) => {
   try {
-    const deletedCustomer = await Customer.findByIdAndDelete(req.params.id);
+    const deletedCustomer = await Customer.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
     if (!deletedCustomer) {
       return res.status(404).json({ message: 'Customer not found' });
@@ -196,8 +208,8 @@ const deleteCustomer = async (req, res) => {
 // ─────────────────────────────────────────────
 const deactivateCustomer = async (req, res) => {
   try {
-    const customer = await Customer.findByIdAndUpdate(
-      req.params.id,
+    const customer = await Customer.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'inactive' },
       { new: true }
     );
@@ -217,8 +229,8 @@ const deactivateCustomer = async (req, res) => {
 
 const activateCustomer = async (req, res) => {
   try {
-    const customer = await Customer.findByIdAndUpdate(
-      req.params.id,
+    const customer = await Customer.findOneAndUpdate(
+      { _id: req.params.id, owner: req.user._id },
       { status: 'active' },
       { new: true }
     );
@@ -248,6 +260,7 @@ const searchCustomers = async (req, res) => {
     }
 
     const customers = await Customer.find({
+      owner: req.user._id,
       $or: [
         { name: { $regex: q, $options: 'i' } },
         { phone: { $regex: q, $options: 'i' } },
@@ -282,7 +295,10 @@ const customerPayments = async (req, res) => {
       return res.status(400).json({ message: 'Payment amount must be positive' });
     }
 
-    const customer = await Customer.findById(customerId);
+    const customer = await Customer.findOne({
+      _id: customerId,
+      owner: req.user._id,
+    });
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
@@ -299,21 +315,26 @@ const customerPayments = async (req, res) => {
     customer.lastTransactionAt = new Date();
     await customer.save();
 
+    // ✅ Generate proper payment number
+    const paymentNumber = reference || (await getNextPaymentNumber(req.user._id));
+
     const ledgerEntry = await CustomerLedger.create({
+      owner: req.user._id,
       customer: customer._id,
       type: 'payment',
       debit: 0,
       credit: amount,
       balanceAfter: newBalance,
-      reference: reference || `PAY-${Date.now()}`,
+      reference: paymentNumber,
       referenceId: null,
-      description: description || 'Customer payment',
+      description: description || `Customer payment ${paymentNumber}`,
       paymentMethod,
-      performedBy: req.user ? req.user._id : null,
+      performedBy: req.user._id,
     });
 
     return res.status(201).json({
       message: 'Payment recorded successfully',
+      paymentNumber,
       previousBalance: customer.currentBalance + amount,
       newBalance,
       payment: amount,
@@ -334,7 +355,10 @@ const undoCustomerPayment = async (req, res) => {
   try {
     const paymentId = req.params.paymentId;
 
-    const payment = await CustomerLedger.findById(paymentId);
+    const payment = await CustomerLedger.findOne({
+      _id: paymentId,
+      owner: req.user._id,
+    });
     if (!payment) {
       return res.status(404).json({ message: 'Payment entry not found' });
     }
@@ -343,7 +367,10 @@ const undoCustomerPayment = async (req, res) => {
       return res.status(400).json({ message: `Cannot undo a "${payment.type}" entry` });
     }
 
-    const customer = await Customer.findById(payment.customer);
+    const customer = await Customer.findOne({
+      _id: payment.customer,
+      owner: req.user._id,
+    });
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
@@ -353,6 +380,7 @@ const undoCustomerPayment = async (req, res) => {
     await customer.save();
 
     await CustomerLedger.create({
+      owner: req.user._id,
       customer: customer._id,
       type: 'adjustment',
       debit: payment.credit,
@@ -362,7 +390,7 @@ const undoCustomerPayment = async (req, res) => {
       referenceId: payment._id,
       description: `Undo payment ${payment.reference}`,
       paymentMethod: payment.paymentMethod,
-      performedBy: req.user ? req.user._id : null,
+      performedBy: req.user._id,
     });
 
     return res.json({
@@ -386,7 +414,7 @@ const getCustomerPaymentHistory = async (req, res) => {
     const { customerId } = req.params;
     const { paymentMethod, from, to, page = 1, limit = 20 } = req.query;
 
-    const query = { customer: customerId, type: 'payment' };
+    const query = { owner: req.user._id, customer: customerId, type: 'payment' };
 
     if (paymentMethod) query.paymentMethod = paymentMethod;
 
@@ -430,20 +458,22 @@ const getCustomerPaymentHistory = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// ✅ NEW: CUSTOMER LEDGER (all transaction types)
-// GET /api/customers/:customerId/ledger?type=&from=&to=&page=&limit=
+// CUSTOMER LEDGER
 // ─────────────────────────────────────────────
 const getCustomerLedger = async (req, res) => {
   try {
     const { customerId } = req.params;
     const { type, from, to, sort, page = 1, limit = 30 } = req.query;
 
-    const customer = await Customer.findById(customerId);
+    const customer = await Customer.findOne({
+      _id: customerId,
+      owner: req.user._id,
+    });
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    const query = { customer: customerId };
+    const query = { owner: req.user._id, customer: customerId };
     if (type) query.type = type;
 
     if (from || to) {
@@ -491,20 +521,22 @@ const getCustomerLedger = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// ✅ NEW: CUSTOMER STATEMENT
-// GET /api/customers/:customerId/statement?from=&to=
+// CUSTOMER STATEMENT
 // ─────────────────────────────────────────────
 const getCustomerStatement = async (req, res) => {
   try {
     const { customerId } = req.params;
     const { from, to } = req.query;
 
-    const customer = await Customer.findById(customerId);
+    const customer = await Customer.findOne({
+      _id: customerId,
+      owner: req.user._id,
+    });
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    const query = { customer: customerId };
+    const query = { owner: req.user._id, customer: customerId };
 
     if (from || to) {
       query.transactionDate = {};
@@ -554,14 +586,16 @@ const getCustomerStatement = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// ✅ NEW: CUSTOMER OUTSTANDING BALANCE
-// GET /api/customers/:customerId/outstanding
+// CUSTOMER OUTSTANDING BALANCE
 // ─────────────────────────────────────────────
 const getCustomerOutstanding = async (req, res) => {
   try {
     const { customerId } = req.params;
 
-    const customer = await Customer.findById(customerId);
+    const customer = await Customer.findOne({
+      _id: customerId,
+      owner: req.user._id,
+    });
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
@@ -585,20 +619,22 @@ const getCustomerOutstanding = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// ✅ NEW: CUSTOMER LEDGER SUMMARY
-// GET /api/customers/:customerId/ledger-summary
+// CUSTOMER LEDGER SUMMARY
 // ─────────────────────────────────────────────
 const getCustomerLedgerSummary = async (req, res) => {
   try {
     const { customerId } = req.params;
 
-    const customer = await Customer.findById(customerId);
+    const customer = await Customer.findOne({
+      _id: customerId,
+      owner: req.user._id,
+    });
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
     const result = await CustomerLedger.aggregate([
-      { $match: { customer: customer._id } },
+      { $match: { owner: req.user._id, customer: customer._id } },
       {
         $group: {
           _id: null,
@@ -663,20 +699,22 @@ const getCustomerLedgerSummary = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// ✅ NEW: CUSTOMER BALANCE HISTORY (for charts)
-// GET /api/customers/:customerId/balance-history?from=&to=
+// CUSTOMER BALANCE HISTORY
 // ─────────────────────────────────────────────
 const getCustomerBalanceHistory = async (req, res) => {
   try {
     const { customerId } = req.params;
     const { from, to } = req.query;
 
-    const customer = await Customer.findById(customerId);
+    const customer = await Customer.findOne({
+      _id: customerId,
+      owner: req.user._id,
+    });
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    const query = { customer: customerId };
+    const query = { owner: req.user._id, customer: customerId };
     if (from || to) {
       query.transactionDate = {};
       if (from) query.transactionDate.$gte = new Date(from);
@@ -722,7 +760,6 @@ module.exports = {
   customerPayments,
   undoCustomerPayment,
   getCustomerPaymentHistory,
-  // NEW
   getCustomerLedger,
   getCustomerStatement,
   getCustomerOutstanding,
