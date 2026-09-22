@@ -1,6 +1,47 @@
+const mongoose = require('mongoose');
+
 const Expense = require('../models/Expense');
 const ExpenseCategory = require('../models/ExpenseCategory');
 const getNextExpenseNumber = require('../utils/getNextExpenseNumber');
+
+// 🔧 FIX: helper to safely cast IDs, avoiding aggregate $match failures
+const toObjectId = id => {
+  if (!id) return null;
+  if (id instanceof mongoose.Types.ObjectId) return id;
+  try {
+    return new mongoose.Types.ObjectId(String(id));
+  } catch {
+    return null;
+  }
+};
+
+// 🔧 FIX: parse date-only strings as LOCAL time (fixes your 5-hour issue)
+const parseLocalDate = value => {
+  if (!value) return null;
+  if (value instanceof Date) return value;
+  const str = String(value).trim();
+
+  // "YYYY-MM-DD" → local midnight
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (m) {
+    const [, y, mo, d] = m;
+    return new Date(Number(y), Number(mo) - 1, Number(d), 0, 0, 0, 0);
+  }
+  // ISO with Z or offset → respect as-is
+  return new Date(str);
+};
+
+// 🔧 FIX: for `to` filter, include the entire local day
+const parseLocalDateEnd = value => {
+  if (!value) return null;
+  const str = String(value).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (m) {
+    const [, y, mo, d] = m;
+    return new Date(Number(y), Number(mo) - 1, Number(d), 23, 59, 59, 999);
+  }
+  return parseLocalDate(str);
+};
 
 const createExpense = async (req, res) => {
   try {
@@ -39,7 +80,7 @@ const createExpense = async (req, res) => {
       categoryName: cat.name,
       amount,
       paymentMethod,
-      expenseDate: expenseDate ? new Date(expenseDate) : new Date(),
+      expenseDate: expenseDate ? parseLocalDate(expenseDate) : new Date(), // 🔧 FIX
       reference,
       description,
       notes,
@@ -74,30 +115,67 @@ const getExpenses = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    const query = { owner: req.user._id };
+    // 🔧 FIX: build a "find" query (strings ok, Mongoose casts) …
+    const findQuery = { owner: req.user._id };
+    // 🔧 FIX: … and a separate aggregate match (must have real ObjectIds)
+    const aggMatch = { owner: toObjectId(req.user._id) };
 
     if (search) {
-      query.$or = [
+      const searchOr = [
         { description: { $regex: search, $options: 'i' } },
         { reference: { $regex: search, $options: 'i' } },
         { categoryName: { $regex: search, $options: 'i' } },
       ];
+      findQuery.$or = searchOr;
+      aggMatch.$or = searchOr;
     }
 
-    if (category) query.category = category;
-    if (paymentMethod) query.paymentMethod = paymentMethod;
-    if (status) query.status = status;
+    if (category) {
+      const catId = toObjectId(category);
+      if (!catId) {
+        return res.status(400).json({ message: 'Invalid category id' });
+      }
+      findQuery.category = catId;
+      aggMatch.category = catId; // 🔧 FIX: real ObjectId for aggregate
+    }
+
+    if (paymentMethod) {
+      findQuery.paymentMethod = paymentMethod;
+      aggMatch.paymentMethod = paymentMethod;
+    }
+    if (status) {
+      findQuery.status = status;
+      aggMatch.status = status;
+    }
 
     if (minAmount || maxAmount) {
-      query.amount = {};
-      if (minAmount) query.amount.$gte = Number(minAmount);
-      if (maxAmount) query.amount.$lte = Number(maxAmount);
+      findQuery.amount = {};
+      aggMatch.amount = {};
+      if (minAmount) {
+        const min = Number(minAmount);
+        findQuery.amount.$gte = min;
+        aggMatch.amount.$gte = min;
+      }
+      if (maxAmount) {
+        const max = Number(maxAmount);
+        findQuery.amount.$lte = max;
+        aggMatch.amount.$lte = max;
+      }
     }
 
     if (from || to) {
-      query.expenseDate = {};
-      if (from) query.expenseDate.$gte = new Date(from);
-      if (to) query.expenseDate.$lte = new Date(to);
+      findQuery.expenseDate = {};
+      aggMatch.expenseDate = {};
+      if (from) {
+        const f = parseLocalDate(from); // 🔧 FIX: local time
+        findQuery.expenseDate.$gte = f;
+        aggMatch.expenseDate.$gte = f;
+      }
+      if (to) {
+        const t = parseLocalDateEnd(to); // 🔧 FIX: end of local day
+        findQuery.expenseDate.$lte = t;
+        aggMatch.expenseDate.$lte = t;
+      }
     }
 
     const sortBy = sort ? sort.split(',').join(' ') : '-expenseDate';
@@ -107,15 +185,15 @@ const getExpenses = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     const [expenses, total, totalAmount] = await Promise.all([
-      Expense.find(query)
+      Expense.find(findQuery)
         .populate('category', 'name')
         .populate('createdBy', 'username email')
         .sort(sortBy)
         .skip(skip)
         .limit(limitNum),
-      Expense.countDocuments(query),
+      Expense.countDocuments(findQuery),
       Expense.aggregate([
-        { $match: { ...query } },
+        { $match: aggMatch }, // 🔧 FIX: now uses real ObjectIds
         { $group: { _id: null, sum: { $sum: '$amount' } } },
       ]),
     ]);
@@ -195,7 +273,7 @@ const updateExpense = async (req, res) => {
     const updateData = {};
     if (amount !== undefined) updateData.amount = amount;
     if (paymentMethod !== undefined) updateData.paymentMethod = paymentMethod;
-    if (expenseDate !== undefined) updateData.expenseDate = new Date(expenseDate);
+    if (expenseDate !== undefined) updateData.expenseDate = parseLocalDate(expenseDate); // 🔧 FIX
     if (reference !== undefined) updateData.reference = reference;
     if (description !== undefined) updateData.description = description;
     if (notes !== undefined) updateData.notes = notes;
@@ -219,10 +297,7 @@ const updateExpense = async (req, res) => {
     const expense = await Expense.findOneAndUpdate(
       { _id: req.params.id, owner: req.user._id },
       updateData,
-      {
-        new: true,
-        runValidators: true,
-      }
+      { new: true, runValidators: true }
     );
 
     if (!expense) {
@@ -290,13 +365,26 @@ const cancelExpense = async (req, res) => {
 
 const getExpenseStats = async (req, res) => {
   try {
-    const { from, to } = req.query;
+    const { from, to, category, status = 'active' } = req.query;
 
-    const match = { owner: req.user._id, status: 'active' };
+    // 🔧 FIX: real ObjectIds for aggregate
+    const match = {
+      owner: toObjectId(req.user._id),
+      status,
+    };
+
+    if (category) {
+      const catId = toObjectId(category);
+      if (!catId) {
+        return res.status(400).json({ message: 'Invalid category id' });
+      }
+      match.category = catId;
+    }
+
     if (from || to) {
       match.expenseDate = {};
-      if (from) match.expenseDate.$gte = new Date(from);
-      if (to) match.expenseDate.$lte = new Date(to);
+      if (from) match.expenseDate.$gte = parseLocalDate(from); // 🔧 FIX
+      if (to) match.expenseDate.$lte = parseLocalDateEnd(to); // 🔧 FIX
     }
 
     const byCategory = await Expense.aggregate([

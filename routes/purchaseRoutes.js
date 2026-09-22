@@ -17,6 +17,6 @@ router.get('/filter-purchases', authMiddleware, filterPurchases);
 router.get('/get-purchase/:id', authMiddleware, getPurchase);
 
 router.post('/create-purchase', authMiddleware, createPurchase);
-router.post('/:id/cancel-purchase', authMiddleware, cancelPurchase);
+router.post('/cancel-purchase/:id', authMiddleware, cancelPurchase);
 
 module.exports = router;
