@@ -22,29 +22,36 @@ const saleItemSchema = new mongoose.Schema(
       required: [true, 'Quantity is required'],
       min: [0.0001, 'Quantity must be positive'],
     },
+
+    // ✅ FIX: required — snapshotted from product.purchasePrice at sale time
     costPrice: {
       type: Number,
-      default: 0,
-      min: 0,
+      required: [true, 'Cost price is required'],
+      min: [0, 'Cost price cannot be negative'],
     },
+
     price: {
       type: Number,
       required: [true, 'Unit price is required'],
       min: [0, 'Price cannot be negative'],
     },
+
     discount: {
       type: Number,
       default: 0,
       min: [0, 'Item discount cannot be negative'],
     },
+
     subtotal: {
       type: Number,
       required: true,
       min: 0,
     },
+
+    // ✅ FIX: required — computed as (price - costPrice) * qty - discount
     profit: {
       type: Number,
-      default: 0,
+      required: [true, 'Profit is required'],
     },
   },
   { _id: false }
@@ -92,18 +99,23 @@ const saleSchema = new mongoose.Schema(
       default: 0,
     },
 
+    // ✅ FIX: required — sum of (item.costPrice * item.quantity)
     totalCost: {
       type: Number,
-      default: 0,
+      required: [true, 'Total cost is required'],
       min: 0,
     },
+
+    // ✅ FIX: required — sum of item.profit, minus order-level discount
     totalProfit: {
       type: Number,
-      default: 0,
+      required: [true, 'Total profit is required'],
     },
+
+    // ✅ FIX: required — (totalProfit / grandTotal) * 100
     profitMargin: {
       type: Number,
-      default: 0,
+      required: [true, 'Profit margin is required'],
     },
 
     discount: {
@@ -172,6 +184,7 @@ const saleSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+
     owner: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

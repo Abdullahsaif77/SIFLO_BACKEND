@@ -118,19 +118,29 @@ const createPurchase = async (req, res) => {
     });
 
     for (const item of preparedItems) {
+      // ✅ FIX: update costPrice on EVERY purchase, not just first insert
       const inventory = await Inventory.findOneAndUpdate(
         { owner: req.user._id, product: item.product },
         {
           $inc: { currentStock: item.quantity },
-          $set: { lastMovementAt: new Date(), lastRestockedAt: new Date() },
+          $set: {
+            costPrice: item.price, // ← moved from $setOnInsert to $set
+            lastMovementAt: new Date(),
+            lastRestockedAt: new Date(),
+          },
           $setOnInsert: {
             minimumStockLevel: 0,
             maximumStockLevel: 0,
-            costPrice: item.price,
             location: 'main-warehouse',
           },
         },
         { new: true, upsert: true, setDefaultsOnInsert: true }
+      );
+
+      // ✅ Also sync the product's purchasePrice so the UI reflects latest cost
+      await Product.updateOne(
+        { _id: item.product, owner: req.user._id },
+        { $set: { purchasePrice: item.price } }
       );
 
       if (inventory) {
@@ -376,28 +386,39 @@ const cancelPurchase = async (req, res) => {
       });
     }
 
+    // ✅ FIX: verify every item still has enough stock to remove.
+    //         If any item has been sold past this purchase's qty, block the cancel.
+    for (const item of purchase.items) {
+      const existing = await Inventory.findOne({
+        owner: req.user._id,
+        product: item.product,
+      });
+
+      if (!existing || existing.currentStock < item.quantity) {
+        return res.status(400).json({
+          message: `Cannot cancel — ${item.name} has already been sold. Available: ${
+            existing?.currentStock ?? 0
+          }, need to remove: ${item.quantity}`,
+        });
+      }
+    }
+
+    // ✅ FIX: now actually decrement stock (was incrementing before)
     for (const item of purchase.items) {
       const inventory = await Inventory.findOneAndUpdate(
         { owner: req.user._id, product: item.product },
         {
-          $inc: { currentStock: item.quantity },
-          $set: {
-            costPrice: item.price,
-            lastMovementAt: new Date(),
-            lastRestockedAt: new Date(),
-          },
-          $setOnInsert: {
-            minimumStockLevel: 0,
-            maximumStockLevel: 0,
-            location: 'main-warehouse',
-          },
+          $inc: { currentStock: -item.quantity }, // ← negative, we're removing
+          $set: { lastMovementAt: new Date() },
+          // Note: we intentionally do NOT touch costPrice here.
+          // The last known cost stays until the next purchase updates it.
         },
-        { new: true, upsert: true, setDefaultsOnInsert: true }
+        { new: true }
       );
 
       if (!inventory) {
         return res.status(400).json({
-          message: `Cannot cancel — stock already consumed for ${item.name}`,
+          message: `Inventory not found for product ${item.name}`,
         });
       }
 

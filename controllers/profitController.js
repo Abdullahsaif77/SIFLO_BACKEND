@@ -118,6 +118,8 @@ async function computePL({ from, to, owner }) {
   };
 }
 
+// ✅ FIXED: walks every day in the range so days with expenses
+//           but no sales still show up in the chart.
 const getDailyProfit = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -136,72 +138,97 @@ const getDailyProfit = async (req, res) => {
       start.setHours(0, 0, 0, 0);
     }
 
-    const data = await Sale.aggregate([
-      {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
-      },
-      {
-        $group: {
-          _id: {
-            year: { $year: '$createdAt' },
-            month: { $month: '$createdAt' },
-            day: { $dayOfMonth: '$createdAt' },
+    // Fetch sales and expenses in parallel
+    const [salesAgg, expenseAgg] = await Promise.all([
+      Sale.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: start, $lte: end },
+            status: 'completed',
           },
-          revenue: { $sum: '$grandTotal' },
-          cogs: { $sum: '$totalCost' },
-          grossProfit: { $sum: '$totalProfit' },
-          count: { $sum: 1 },
         },
-      },
-      { $sort: { '_id.year': 1, '_id.month': 1, '_id.day': 1 } },
-      {
-        $project: {
-          _id: 0,
-          date: {
-            $dateFromParts: {
-              year: '$_id.year',
-              month: '$_id.month',
-              day: '$_id.day',
+        {
+          $group: {
+            _id: {
+              year: { $year: '$createdAt' },
+              month: { $month: '$createdAt' },
+              day: { $dayOfMonth: '$createdAt' },
             },
+            revenue: { $sum: '$grandTotal' },
+            cogs: { $sum: '$totalCost' },
+            grossProfit: { $sum: '$totalProfit' },
+            count: { $sum: 1 },
           },
-          revenue: 1,
-          cogs: 1,
-          grossProfit: 1,
-          count: 1,
         },
-      },
+      ]),
+      Expense.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            expenseDate: { $gte: start, $lte: end },
+            status: 'active',
+          },
+        },
+        {
+          $group: {
+            _id: {
+              year: { $year: '$expenseDate' },
+              month: { $month: '$expenseDate' },
+              day: { $dayOfMonth: '$expenseDate' },
+            },
+            expenses: { $sum: '$amount' },
+          },
+        },
+      ]),
     ]);
 
-    const expenseData = await Expense.aggregate([
-      {
-        $match: {
-          owner: req.user._id,
-          expenseDate: { $gte: start, $lte: end },
-          status: 'active',
-        },
-      },
-      {
-        $group: {
-          _id: {
-            year: { $year: '$expenseDate' },
-            month: { $month: '$expenseDate' },
-            day: { $dayOfMonth: '$expenseDate' },
-          },
-          expenses: { $sum: '$amount' },
-        },
-      },
-    ]);
+    // Build lookup maps keyed by Y-M-D
+    const salesMap = {};
+    for (const r of salesAgg) {
+      const key = `${r._id.year}-${r._id.month}-${r._id.day}`;
+      salesMap[key] = r;
+    }
 
     const expenseMap = {};
-    for (const e of expenseData) {
+    for (const e of expenseAgg) {
       const key = `${e._id.year}-${e._id.month}-${e._id.day}`;
       expenseMap[key] = e.expenses;
     }
 
-    for (const row of data) {
-      const key = `${row.date.getFullYear()}-${row.date.getMonth() + 1}-${row.date.getDate()}`;
-      row.expenses = expenseMap[key] || 0;
-      row.netProfit = row.grossProfit - row.expenses;
+    // ✅ Walk every day in [start, end] so no day is missing
+    const data = [];
+    const cursor = new Date(start);
+    cursor.setHours(0, 0, 0, 0);
+
+    const endDay = new Date(end);
+    endDay.setHours(0, 0, 0, 0);
+
+    while (cursor <= endDay) {
+      const y = cursor.getFullYear();
+      const m = cursor.getMonth() + 1;
+      const d = cursor.getDate();
+      const key = `${y}-${m}-${d}`;
+
+      const s = salesMap[key];
+      const revenue = s?.revenue || 0;
+      const cogs = s?.cogs || 0;
+      const grossProfit = s?.grossProfit || 0;
+      const count = s?.count || 0;
+      const expenses = expenseMap[key] || 0;
+      const netProfit = grossProfit - expenses;
+
+      data.push({
+        date: new Date(y, m - 1, d),
+        revenue,
+        cogs,
+        grossProfit,
+        expenses,
+        netProfit,
+        count,
+      });
+
+      cursor.setDate(cursor.getDate() + 1);
     }
 
     return res.json({ from: start, to: end, days: data.length, data });
