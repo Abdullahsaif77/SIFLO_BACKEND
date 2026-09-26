@@ -148,6 +148,7 @@ const getSession = async (req, res) => {
   }
 };
 
+// ✅ FIXED — always returns 200, session is null when none is open
 const getCurrentSession = async (req, res) => {
   try {
     const session = await CashSession.findOne({
@@ -155,13 +156,9 @@ const getCurrentSession = async (req, res) => {
       status: 'open',
     }).populate('openedBy', 'username email');
 
-    if (!session) {
-      return res.status(404).json({ message: 'No open session found' });
-    }
-
     return res.status(200).json({
-      message: 'Current session fetched successfully',
-      session,
+      message: session ? 'Current session fetched successfully' : 'No open session',
+      session: session || null,
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -262,6 +259,7 @@ const reconcileSession = async (req, res) => {
   }
 };
 
+// ✅ FIXED — returns 200 with empty report when no session for the date
 const getDailyReport = async (req, res) => {
   try {
     const { date } = req.query;
@@ -285,7 +283,26 @@ const getDailyReport = async (req, res) => {
     });
 
     if (!session) {
-      return res.status(404).json({ message: 'No session found for this date' });
+      return res.status(200).json({
+        message: 'No session found for this date',
+        date: start,
+        session: null,
+        totals: {
+          cashSales: 0,
+          customerPayments: 0,
+          supplierPayments: 0,
+          expenses: 0,
+          refunds: 0,
+          adjustmentsIn: 0,
+          adjustmentsOut: 0,
+        },
+        expectedCash: 0,
+        actualCash: 0,
+        difference: 0,
+        status: null,
+        transactionCount: 0,
+        transactions: [],
+      });
     }
 
     const transactions = await CashTransaction.find({
@@ -366,6 +383,53 @@ const deleteSession = async (req, res) => {
   }
 };
 
+const forceDeleteSession = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const session = await CashSession.findOne({
+      _id: id,
+      owner: req.user._id,
+    });
+    if (!session) {
+      return res.status(404).json({ message: 'Session not found' });
+    }
+
+    if (session.status === 'open') {
+      return res.status(400).json({
+        message: 'Cannot delete an open session — close it first',
+      });
+    }
+
+    const txCount = await CashTransaction.countDocuments({
+      owner: req.user._id,
+      session: session._id,
+    });
+
+    // Cascade delete — remove transactions first, then the session
+    await CashTransaction.deleteMany({
+      owner: req.user._id,
+      session: session._id,
+    });
+
+    await CashSession.findOneAndDelete({
+      _id: id,
+      owner: req.user._id,
+    });
+
+    return res.status(200).json({
+      message: `Session deleted along with ${txCount} transaction${txCount === 1 ? '' : 's'}`,
+      deletedTransactions: txCount,
+      sessionNumber: session.sessionNumber,
+    });
+  } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid session ID' });
+    }
+    return res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   openSession,
   getSessions,
@@ -375,4 +439,5 @@ module.exports = {
   reconcileSession,
   getDailyReport,
   deleteSession,
+  forceDeleteSession,
 };

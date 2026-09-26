@@ -27,9 +27,9 @@ const getSaleInvoice = async (req, res) => {
 
     if (format === 'pdf') {
       const html = saleInvoiceTemplate({ business, sale });
-      const pdfBuffer = await generatePdf(html);
+      const pdfBuffer = Buffer.from(await generatePdf(html));
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${sale.invoiceNumber}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${sale.invoiceNumber}.pdf"`);
       return res.send(pdfBuffer);
     }
 
@@ -61,9 +61,9 @@ const getPurchaseInvoice = async (req, res) => {
 
     if (format === 'pdf') {
       const html = purchaseInvoiceTemplate({ business, purchase });
-      const pdfBuffer = await generatePdf(html);
+      const pdfBuffer = Buffer.from(await generatePdf(html));
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${purchase.invoiceNumber}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${purchase.invoiceNumber}.pdf"`);
       return res.send(pdfBuffer);
     }
 

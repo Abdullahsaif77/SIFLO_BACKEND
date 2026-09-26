@@ -13,7 +13,7 @@ const { authMiddleware } = require('../middlewares/authMiddleware');
 
 router.get('/get-salesReturns', authMiddleware, getReturns);
 router.get('/search-salesReturns', authMiddleware, searchReturns);
-router.get('/sale/:saleId', authMiddleware, getReturnsBySale);
+router.get('/sale-returns/by-sale/:saleId', authMiddleware, getReturnsBySale);
 router.get('/get-salesReturns/:id', authMiddleware, getReturn);
 
 router.post('/create-salesReturns', authMiddleware, authMiddleware, createReturn);

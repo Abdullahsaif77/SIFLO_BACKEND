@@ -10,6 +10,7 @@ const {
   reconcileSession,
   getDailyReport,
   deleteSession,
+  forceDeleteSession,
 } = require('../controllers/cashSessionController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
@@ -22,5 +23,6 @@ router.post('/open-session', authMiddleware, openSession);
 router.post('/close-session/:id', authMiddleware, closeSession);
 router.post('/reconcile-session/:id', authMiddleware, reconcileSession);
 router.delete('/delete-sessions/:id', authMiddleware, deleteSession);
+router.delete('/force-delete-session/:id', authMiddleware, forceDeleteSession);
 
 module.exports = router;

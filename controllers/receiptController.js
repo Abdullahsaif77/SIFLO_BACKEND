@@ -64,7 +64,7 @@ const getCustomerPaymentReceipt = async (req, res) => {
       });
       const pdfBuffer = await generatePdf(html);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${ledger.reference}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${ledger.reference}.pdf"`);
       return res.send(pdfBuffer);
     }
 
@@ -120,7 +120,7 @@ const getSupplierPaymentReceipt = async (req, res) => {
       });
       const pdfBuffer = await generatePdf(html);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${ledger.reference}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${ledger.reference}.pdf"`);
       return res.send(pdfBuffer);
     }
 
@@ -158,7 +158,7 @@ const getSaleRefundReceipt = async (req, res) => {
       });
       const pdfBuffer = await generatePdf(html);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${returnDoc.returnNumber}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${returnDoc.returnNumber}.pdf"`);
       return res.send(pdfBuffer);
     }
 
@@ -196,7 +196,7 @@ const getPurchaseRefundReceipt = async (req, res) => {
       });
       const pdfBuffer = await generatePdf(html);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${returnDoc.returnNumber}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${returnDoc.returnNumber}.pdf"`);
       return res.send(pdfBuffer);
     }
 

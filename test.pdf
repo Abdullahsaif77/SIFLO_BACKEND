@@ -1,0 +1,1 @@
+{"message":"Sale returns fetched","sale":{"id":"6ab426707161690e06c523ab","invoiceNumber":"INV-2026-00001","grandTotal":120},"returnableItems":[{"product":"6ab1aa782b3fe2870a634750","name":"Medicam","sku":"MED-101","soldQuantity":1,"returnedQuantity":0,"availableToReturn":1,"price":120}],"returns":[]}

@@ -8,6 +8,57 @@ const Sale = require('../models/Sale');
 const StockMovement = require('../models/StockMovement');
 const Supplier = require('../models/Supplier');
 
+// ================================================================
+// TIMEZONE HELPERS
+// ================================================================
+// Server MUST run in Asia/Karachi for these to work correctly.
+// Add `process.env.TZ = 'Asia/Karachi'` at top of server.js, or set TZ=Asia/Karachi in .env
+//
+// Behavior:
+//   parseLocalStart('2026-09-17') → 2026-09-17 00:00:00.000 PKT
+//   parseLocalEnd('2026-09-23')   → 2026-09-23 23:59:59.999 PKT
+//   parseLocalStart('2026-09-17T10:00:00Z') → parsed as-is
+
+function parseLocalStart(value) {
+  if (!value) return null;
+  const str = String(value).trim();
+
+  // Date-only: "YYYY-MM-DD" → local start of day
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (m) {
+    const [, y, mo, d] = m;
+    return new Date(Number(y), Number(mo) - 1, Number(d), 0, 0, 0, 0);
+  }
+
+  // Full ISO with time → respect as-is
+  return new Date(str);
+}
+
+function parseLocalEnd(value) {
+  if (!value) return null;
+  const str = String(value).trim();
+
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (m) {
+    const [, y, mo, d] = m;
+    return new Date(Number(y), Number(mo) - 1, Number(d), 23, 59, 59, 999);
+  }
+
+  return new Date(str);
+}
+
+// Apply both helpers to a query object field.
+// Mutates `target` and adds $gte / $lte only if from / to are provided.
+function applyDateFilter(target, field, from, to) {
+  if (!from && !to) return;
+  target[field] = {};
+  if (from) target[field].$gte = parseLocalStart(from);
+  if (to) target[field].$lte = parseLocalEnd(to);
+}
+
+// ================================================================
+// PERIOD RANGE (for period-based queries like 'today', 'month', etc.)
+// ================================================================
 function getRange(period, dateStr) {
   const date = dateStr ? new Date(dateStr) : new Date();
 
@@ -45,6 +96,9 @@ function getRange(period, dateStr) {
   return { start: null, end: null };
 }
 
+// ================================================================
+// SALES
+// ================================================================
 const getSalesByPeriod = async (req, res) => {
   try {
     const { period = 'today', date } = req.query;
@@ -52,7 +106,11 @@ const getSalesByPeriod = async (req, res) => {
 
     const result = await Sale.aggregate([
       {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+        $match: {
+          owner: req.user._id,
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
       },
       {
         $group: {
@@ -91,10 +149,8 @@ const getDailySales = async (req, res) => {
     let start, end;
 
     if (from && to) {
-      start = new Date(from);
-      start.setHours(0, 0, 0, 0);
-      end = new Date(to);
-      end.setHours(23, 59, 59, 999);
+      start = parseLocalStart(from);
+      end = parseLocalEnd(to);
     } else {
       end = new Date();
       end.setHours(23, 59, 59, 999);
@@ -105,7 +161,11 @@ const getDailySales = async (req, res) => {
 
     const data = await Sale.aggregate([
       {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+        $match: {
+          owner: req.user._id,
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
       },
       {
         $group: {
@@ -151,7 +211,11 @@ const getWeeklySales = async (req, res) => {
 
     const data = await Sale.aggregate([
       {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+        $match: {
+          owner: req.user._id,
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
       },
       {
         $group: {
@@ -177,7 +241,11 @@ const getMonthlySales = async (req, res) => {
 
     const data = await Sale.aggregate([
       {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+        $match: {
+          owner: req.user._id,
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
       },
       {
         $group: {
@@ -240,12 +308,7 @@ const getProductWiseSales = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
     const match = { owner: req.user._id, status: 'completed' };
-
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to);
-    }
+    applyDateFilter(match, 'createdAt', from, to);
 
     const data = await Sale.aggregate([
       { $match: match },
@@ -274,11 +337,7 @@ const getCustomerWiseSales = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
     const match = { owner: req.user._id, status: 'completed' };
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to);
-    }
+    applyDateFilter(match, 'createdAt', from, to);
 
     const data = await Sale.aggregate([
       { $match: match },
@@ -307,11 +366,7 @@ const getCategoryWiseSales = async (req, res) => {
   try {
     const { from, to } = req.query;
     const match = { owner: req.user._id, status: 'completed' };
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to);
-    }
+    applyDateFilter(match, 'createdAt', from, to);
 
     const data = await Sale.aggregate([
       { $match: match },
@@ -366,6 +421,9 @@ const getCategoryWiseSales = async (req, res) => {
   }
 };
 
+// ================================================================
+// PURCHASES
+// ================================================================
 const getPurchasesByPeriod = async (req, res) => {
   try {
     const { period = 'month', date } = req.query;
@@ -373,7 +431,11 @@ const getPurchasesByPeriod = async (req, res) => {
 
     const result = await Purchase.aggregate([
       {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+        $match: {
+          owner: req.user._id,
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
       },
       {
         $group: {
@@ -408,10 +470,8 @@ const getDailyPurchases = async (req, res) => {
     let start, end;
 
     if (from && to) {
-      start = new Date(from);
-      start.setHours(0, 0, 0, 0);
-      end = new Date(to);
-      end.setHours(23, 59, 59, 999);
+      start = parseLocalStart(from);
+      end = parseLocalEnd(to);
     } else {
       end = new Date();
       end.setHours(23, 59, 59, 999);
@@ -422,7 +482,11 @@ const getDailyPurchases = async (req, res) => {
 
     const data = await Purchase.aggregate([
       {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+        $match: {
+          owner: req.user._id,
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
       },
       {
         $group: {
@@ -466,7 +530,11 @@ const getMonthlyPurchases = async (req, res) => {
 
     const data = await Purchase.aggregate([
       {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
+        $match: {
+          owner: req.user._id,
+          createdAt: { $gte: start, $lte: end },
+          status: 'completed',
+        },
       },
       {
         $group: {
@@ -505,11 +573,7 @@ const getSupplierWisePurchases = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
     const match = { owner: req.user._id, status: 'completed' };
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to);
-    }
+    applyDateFilter(match, 'createdAt', from, to);
 
     const data = await Purchase.aggregate([
       { $match: match },
@@ -538,11 +602,7 @@ const getProductWisePurchases = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
     const match = { owner: req.user._id, status: 'completed' };
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to);
-    }
+    applyDateFilter(match, 'createdAt', from, to);
 
     const data = await Purchase.aggregate([
       { $match: match },
@@ -567,6 +627,9 @@ const getProductWisePurchases = async (req, res) => {
   }
 };
 
+// ================================================================
+// INVENTORY
+// ================================================================
 const getCurrentInventory = async (req, res) => {
   try {
     const { page = 1, limit = 20 } = req.query;
@@ -654,11 +717,7 @@ const getStockMovements = async (req, res) => {
     const query = { owner: req.user._id };
     if (product) query.product = product;
     if (type) query.type = type;
-    if (from || to) {
-      query.transactionDate = {};
-      if (from) query.transactionDate.$gte = new Date(from);
-      if (to) query.transactionDate.$lte = new Date(to);
-    }
+    applyDateFilter(query, 'transactionDate', from, to);
 
     const pageNum = Math.max(1, Number(page));
     const limitNum = Math.max(1, Number(limit));
@@ -687,6 +746,9 @@ const getStockMovements = async (req, res) => {
   }
 };
 
+// ================================================================
+// FINANCIAL
+// ================================================================
 const getProfitReport = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -695,21 +757,9 @@ const getProfitReport = async (req, res) => {
     const purchaseMatch = { owner: req.user._id, status: 'completed' };
     const expenseMatch = { owner: req.user._id, status: 'active' };
 
-    if (from || to) {
-      saleMatch.createdAt = {};
-      purchaseMatch.createdAt = {};
-      expenseMatch.expenseDate = {};
-      if (from) {
-        saleMatch.createdAt.$gte = new Date(from);
-        purchaseMatch.createdAt.$gte = new Date(from);
-        expenseMatch.expenseDate.$gte = new Date(from);
-      }
-      if (to) {
-        saleMatch.createdAt.$lte = new Date(to);
-        purchaseMatch.createdAt.$lte = new Date(to);
-        expenseMatch.expenseDate.$lte = new Date(to);
-      }
-    }
+    applyDateFilter(saleMatch, 'createdAt', from, to);
+    applyDateFilter(purchaseMatch, 'createdAt', from, to);
+    applyDateFilter(expenseMatch, 'expenseDate', from, to);
 
     const [sales, purchases, expenses] = await Promise.all([
       Sale.aggregate([
@@ -771,11 +821,7 @@ const getExpenseReport = async (req, res) => {
     const { from, to } = req.query;
 
     const match = { owner: req.user._id, status: 'active' };
-    if (from || to) {
-      match.expenseDate = {};
-      if (from) match.expenseDate.$gte = new Date(from);
-      if (to) match.expenseDate.$lte = new Date(to);
-    }
+    applyDateFilter(match, 'expenseDate', from, to);
 
     const byCategory = await Expense.aggregate([
       { $match: match },
@@ -866,11 +912,7 @@ const getCashFlow = async (req, res) => {
     const { from, to } = req.query;
 
     const match = { owner: req.user._id };
-    if (from || to) {
-      match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to);
-    }
+    applyDateFilter(match, 'createdAt', from, to);
 
     const CustomerLedger = require('../models/CustomerLedger');
     const SupplierLedger = require('../models/SupplierLedger');
@@ -924,6 +966,9 @@ const getCashFlow = async (req, res) => {
   }
 };
 
+// ================================================================
+// DASHBOARD
+// ================================================================
 const getDashboard = async (req, res) => {
   try {
     const todayStart = new Date();

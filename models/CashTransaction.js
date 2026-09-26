@@ -33,7 +33,7 @@ const cashTransactionSchema = new mongoose.Schema(
     amount: {
       type: Number,
       required: [true, 'Amount is required'],
-      min: [0.0001, 'Amount must be positive'],
+      min: [0, 'Amount must be positive'],
     },
 
     balanceAfter: {
