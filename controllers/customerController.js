@@ -383,7 +383,11 @@ const getCustomerPaymentHistory = async (req, res) => {
     const { customerId } = req.params;
     const { paymentMethod, from, to, page = 1, limit = 20 } = req.query;
 
-    const query = { owner: req.user._id, customer: customerId, type: 'payment' };
+    const query = {
+      owner: req.user._id,
+      customer: customerId,
+      $or: [{ type: 'payment' }, { type: 'adjustment', referenceId: { $ne: null } }],
+    };
 
     if (paymentMethod) query.paymentMethod = paymentMethod;
 
@@ -397,16 +401,37 @@ const getCustomerPaymentHistory = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const [payments, total] = await Promise.all([
+    const [raw, total] = await Promise.all([
       CustomerLedger.find(query)
         .populate('performedBy', 'username email')
         .sort('-transactionDate')
         .skip(skip)
-        .limit(limitNum),
+        .limit(limitNum)
+        .lean(),
       CustomerLedger.countDocuments(query),
     ]);
 
-    const totalAmount = payments.reduce((sum, p) => sum + p.credit, 0);
+    // Normalize: expose `amount` and `direction` so the frontend
+    // doesn't have to know about debit/credit.
+    const payments = raw.map(p => ({
+      _id: p._id,
+      customer: p.customer,
+      type: p.type,
+      direction: p.credit > 0 ? 'credit' : 'debit',
+      amount: p.credit > 0 ? p.credit : p.debit,
+      debit: p.debit,
+      credit: p.credit,
+      balanceAfter: p.balanceAfter,
+      reference: p.reference,
+      description: p.description,
+      paymentMethod: p.paymentMethod,
+      performedBy: p.performedBy,
+      paymentDate: p.transactionDate,
+      transactionDate: p.transactionDate,
+      createdAt: p.createdAt,
+    }));
+
+    const totalAmount = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
     return res.json({
       message: 'Customer payments fetched',
@@ -454,14 +479,33 @@ const getCustomerLedger = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const [entries, total] = await Promise.all([
+    const [raw, total] = await Promise.all([
       CustomerLedger.find(query)
         .populate('performedBy', 'username email')
         .sort(sortBy)
         .skip(skip)
-        .limit(limitNum),
+        .limit(limitNum)
+        .lean(),
       CustomerLedger.countDocuments(query),
     ]);
+
+    // Normalize to `amount` / `direction` for the UI.
+    const entries = raw.map(e => ({
+      _id: e._id,
+      customer: e.customer,
+      type: e.type,
+      direction: e.debit > 0 ? 'debit' : 'credit',
+      amount: e.debit > 0 ? e.debit : e.credit,
+      debit: e.debit,
+      credit: e.credit,
+      balanceAfter: e.balanceAfter,
+      reference: e.reference,
+      description: e.description,
+      paymentMethod: e.paymentMethod,
+      performedBy: e.performedBy,
+      transactionDate: e.transactionDate,
+      createdAt: e.createdAt,
+    }));
 
     return res.json({
       message: 'Customer ledger fetched',
@@ -507,19 +551,34 @@ const getCustomerStatement = async (req, res) => {
       if (to) query.transactionDate.$lte = new Date(to);
     }
 
-    const entries = await CustomerLedger.find(query)
+    const raw = await CustomerLedger.find(query)
       .populate('performedBy', 'username')
-      .sort({ transactionDate: 1 });
+      .sort({ transactionDate: 1 })
+      .lean();
 
-    const totalDebit = entries.reduce((sum, e) => sum + e.debit, 0);
-    const totalCredit = entries.reduce((sum, e) => sum + e.credit, 0);
+    const totalDebit = raw.reduce((sum, e) => sum + (e.debit || 0), 0);
+    const totalCredit = raw.reduce((sum, e) => sum + (e.credit || 0), 0);
 
-    const openingBalance = entries.length
-      ? entries[0].balanceAfter - entries[0].debit + entries[0].credit
-      : 0;
-    const closingBalance = entries.length
-      ? entries[entries.length - 1].balanceAfter
-      : customer.currentBalance;
+    const openingBalance = raw.length ? raw[0].balanceAfter - raw[0].debit + raw[0].credit : 0;
+    const closingBalance = raw.length ? raw[raw.length - 1].balanceAfter : customer.currentBalance;
+
+    // Normalize entries for the frontend.
+    const entries = raw.map(e => ({
+      _id: e._id,
+      customer: e.customer,
+      type: e.type,
+      direction: e.debit > 0 ? 'debit' : 'credit',
+      amount: e.debit > 0 ? e.debit : e.credit,
+      debit: e.debit,
+      credit: e.credit,
+      balanceAfter: e.balanceAfter,
+      reference: e.reference,
+      description: e.description,
+      paymentMethod: e.paymentMethod,
+      performedBy: e.performedBy,
+      transactionDate: e.transactionDate,
+      createdAt: e.createdAt,
+    }));
 
     return res.json({
       message: 'Customer statement fetched',
@@ -675,15 +734,21 @@ const getCustomerBalanceHistory = async (req, res) => {
       if (to) query.transactionDate.$lte = new Date(to);
     }
 
-    const entries = await CustomerLedger.find(query).sort({ transactionDate: 1 });
+    const raw = await CustomerLedger.find(query).sort({ transactionDate: 1 }).lean();
 
-    const points = entries.map(e => ({
+    // Frontend expects `history` (array of { date, balance }).
+    // We also expose the richer point data under `points` for backwards compat.
+    const points = raw.map(e => ({
       date: e.transactionDate,
       type: e.type,
+      direction: e.debit > 0 ? 'debit' : 'credit',
+      amount: e.debit > 0 ? e.debit : e.credit,
       debit: e.debit,
       credit: e.credit,
       balance: e.balanceAfter,
     }));
+
+    const history = points.map(p => ({ date: p.date, balance: p.balance }));
 
     return res.json({
       customerId: customer._id,
@@ -692,6 +757,7 @@ const getCustomerBalanceHistory = async (req, res) => {
       to: to || null,
       openingBalance: customer.openingBalance,
       currentBalance: customer.currentBalance,
+      history,
       points,
     });
   } catch (error) {
