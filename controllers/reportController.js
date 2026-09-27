@@ -7,6 +7,7 @@ const Purchase = require('../models/Purchase');
 const Sale = require('../models/Sale');
 const StockMovement = require('../models/StockMovement');
 const Supplier = require('../models/Supplier');
+const User = require('../models/users');
 
 // ================================================================
 // TIMEZONE HELPERS
@@ -971,6 +972,8 @@ const getCashFlow = async (req, res) => {
 // ================================================================
 const getDashboard = async (req, res) => {
   try {
+    const now = new Date();
+
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
@@ -978,76 +981,153 @@ const getDashboard = async (req, res) => {
     monthStart.setDate(1);
     monthStart.setHours(0, 0, 0, 0);
 
+    const yearStart = new Date();
+    yearStart.setMonth(0, 1);
+    yearStart.setHours(0, 0, 0, 0);
+
+    const owner = await User.findById(req.user._id);
+
+    const ownerId = req.user._id;
+
+    // ---------- reusable aggregations ----------
+    const salesAgg = from =>
+      Sale.aggregate([
+        { $match: { owner: ownerId, createdAt: { $gte: from }, status: 'completed' } },
+        { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
+      ]);
+
+    const purchasesAgg = from =>
+      Purchase.aggregate([
+        { $match: { owner: ownerId, createdAt: { $gte: from }, status: 'completed' } },
+        { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
+      ]);
+
+    const expensesAgg = from =>
+      Expense.aggregate([
+        { $match: { owner: ownerId, expenseDate: { $gte: from }, status: 'active' } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]);
+
+    // COGS = sum of (costPrice × qty) on completed sale items in range.
+    // Adjust field names to match your SaleItem schema if needed.
+    const cogsAgg = from =>
+      Sale.aggregate([
+        { $match: { owner: ownerId, createdAt: { $gte: from }, status: 'completed' } },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: null,
+            total: {
+              $sum: {
+                $multiply: [
+                  { $ifNull: ['$items.costPrice', 0] },
+                  { $ifNull: ['$items.quantity', 0] },
+                ],
+              },
+            },
+          },
+        },
+      ]);
+
     const [
       todaySales,
       monthSales,
+      yearSales,
+      allSales,
+
       todayPurchases,
       monthPurchases,
+      yearPurchases,
+      allPurchases,
+
+      todayExpenses,
+      monthExpenses,
+      yearExpenses,
+      allExpenses,
+
+      todayCogs,
+      monthCogs,
+      yearCogs,
+      allCogs,
+
       totalCustomers,
       totalSuppliers,
       totalProducts,
       lowStockCount,
       outOfStockCount,
-      todayExpenses,
-      monthExpenses,
       totalReceivable,
       totalPayable,
     ] = await Promise.all([
-      Sale.aggregate([
-        { $match: { owner: req.user._id, createdAt: { $gte: todayStart }, status: 'completed' } },
-        { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
-      ]),
-      Sale.aggregate([
-        { $match: { owner: req.user._id, createdAt: { $gte: monthStart }, status: 'completed' } },
-        { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
-      ]),
-      Purchase.aggregate([
-        { $match: { owner: req.user._id, createdAt: { $gte: todayStart }, status: 'completed' } },
-        { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
-      ]),
-      Purchase.aggregate([
-        { $match: { owner: req.user._id, createdAt: { $gte: monthStart }, status: 'completed' } },
-        { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } },
-      ]),
-      Customer.countDocuments({ owner: req.user._id, status: 'active' }),
-      Supplier.countDocuments({ owner: req.user._id, status: 'active' }),
-      Product.countDocuments({ owner: req.user._id, status: 'active' }),
+      salesAgg(todayStart),
+      salesAgg(monthStart),
+      salesAgg(yearStart),
+      salesAgg(new Date(0)), // epoch = all-time
+
+      purchasesAgg(todayStart),
+      purchasesAgg(monthStart),
+      purchasesAgg(yearStart),
+      purchasesAgg(new Date(0)),
+
+      expensesAgg(todayStart),
+      expensesAgg(monthStart),
+      expensesAgg(yearStart),
+      expensesAgg(new Date(0)),
+
+      cogsAgg(todayStart),
+      cogsAgg(monthStart),
+      cogsAgg(yearStart),
+      cogsAgg(new Date(0)),
+
+      Customer.countDocuments({ owner: ownerId, status: 'active' }),
+      Supplier.countDocuments({ owner: ownerId, status: 'active' }),
+      Product.countDocuments({ owner: ownerId, status: 'active' }),
       Inventory.countDocuments({
-        owner: req.user._id,
+        owner: ownerId,
         $expr: {
           $and: [{ $lte: ['$currentStock', '$minimumStockLevel'] }, { $gt: ['$currentStock', 0] }],
         },
       }),
-      Inventory.countDocuments({ owner: req.user._id, currentStock: 0 }),
-      Expense.aggregate([
-        { $match: { owner: req.user._id, expenseDate: { $gte: todayStart }, status: 'active' } },
-        { $group: { _id: null, total: { $sum: '$amount' } } },
-      ]),
-      Expense.aggregate([
-        { $match: { owner: req.user._id, expenseDate: { $gte: monthStart }, status: 'active' } },
-        { $group: { _id: null, total: { $sum: '$amount' } } },
-      ]),
+      Inventory.countDocuments({ owner: ownerId, currentStock: 0 }),
       Customer.aggregate([
-        { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
+        { $match: { owner: ownerId, currentBalance: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: '$currentBalance' } } },
       ]),
       Supplier.aggregate([
-        { $match: { owner: req.user._id, currentBalance: { $gt: 0 } } },
+        { $match: { owner: ownerId, currentBalance: { $gt: 0 } } },
         { $group: { _id: null, total: { $sum: '$currentBalance' } } },
       ]),
     ]);
 
+    // ---------- shape a bucket ----------
+    const bucket = (salesArr, purchArr, expArr, cogsArr) => {
+      const sales = salesArr[0] || { total: 0, count: 0 };
+      const purchases = purchArr[0] || { total: 0, count: 0 };
+      const expenses = expArr[0] || { total: 0 };
+      const cogs = cogsArr[0]?.total || 0;
+
+      const grossProfit = (sales.total || 0) - cogs;
+      const netProfit = grossProfit - (expenses.total || 0);
+
+      return {
+        sales: { total: sales.total || 0, count: sales.count || 0 },
+        purchases: { total: purchases.total || 0, count: purchases.count || 0 },
+        expenses: { total: expenses.total || 0 },
+        cogs,
+        grossProfit,
+        netProfit,
+      };
+    };
+
     return res.json({
-      today: {
-        sales: todaySales[0] || { total: 0, count: 0 },
-        purchases: todayPurchases[0] || { total: 0, count: 0 },
-        expenses: todayExpenses[0] || { total: 0 },
+      owner: {
+        _id: req.user._id,
+        name: owner?.username,
+        email: owner?.email || null,
       },
-      month: {
-        sales: monthSales[0] || { total: 0, count: 0 },
-        purchases: monthPurchases[0] || { total: 0, count: 0 },
-        expenses: monthExpenses[0] || { total: 0 },
-      },
+      today: bucket(todaySales, todayPurchases, todayExpenses, todayCogs),
+      month: bucket(monthSales, monthPurchases, monthExpenses, monthCogs),
+      year: bucket(yearSales, yearPurchases, yearExpenses, yearCogs),
+      all: bucket(allSales, allPurchases, allExpenses, allCogs),
       totals: {
         customers: totalCustomers,
         suppliers: totalSuppliers,
