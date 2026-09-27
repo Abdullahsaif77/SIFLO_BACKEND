@@ -343,7 +343,7 @@ const getPurchaseHistory = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// PAYMENTS MADE
+// PAYMENTS MADE (payments + their reversals)
 // ─────────────────────────────────────────────
 const getPayments = async (req, res) => {
   try {
@@ -354,12 +354,44 @@ const getPayments = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { owner: req.user._id, supplier: supplierId, type: 'payment' };
+    // Include payments AND adjustment entries that reverse a payment
+    const query = {
+      owner: req.user._id,
+      supplier: supplierId,
+      $or: [{ type: 'payment' }, { type: 'adjustment', referenceId: { $ne: null } }],
+    };
 
-    const [payments, total] = await Promise.all([
-      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
+    const [raw, total] = await Promise.all([
+      SupplierLedger.find(query)
+        .populate('performedBy', 'username email')
+        .sort('-transactionDate')
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
       SupplierLedger.countDocuments(query),
     ]);
+
+    // Normalize: expose amount + direction + paymentDate
+    const payments = raw.map(p => ({
+      _id: p._id,
+      supplier: p.supplier,
+      type: p.type,
+      direction: p.debit > 0 ? 'debit' : 'credit',
+      amount: p.debit > 0 ? p.debit : p.credit,
+      debit: p.debit,
+      credit: p.credit,
+      balanceAfter: p.balanceAfter,
+      reference: p.reference,
+      referenceId: p.referenceId,
+      description: p.description,
+      paymentMethod: p.paymentMethod,
+      performedBy: p.performedBy,
+      paymentDate: p.transactionDate,
+      transactionDate: p.transactionDate,
+      createdAt: p.createdAt,
+    }));
+
+    const totalAmount = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
     return res.json({
       message: 'Payments fetched',
@@ -368,9 +400,13 @@ const getPayments = async (req, res) => {
       limit: limitNum,
       totalPages: Math.ceil(total / limitNum),
       count: payments.length,
+      totalAmount,
       payments,
     });
   } catch (error) {
+    if (error.kind === 'ObjectId') {
+      return res.status(400).json({ message: 'Invalid supplier ID' });
+    }
     return res.status(500).json({ message: error.message });
   }
 };
@@ -623,14 +659,18 @@ const supplierPayments = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER PAYMENT HISTORY
+// SUPPLIER PAYMENT HISTORY (payments + reversals)
 // ─────────────────────────────────────────────
 const getSupplierPaymentHistory = async (req, res) => {
   try {
     const { supplierId } = req.params;
     const { paymentMethod, from, to, page = 1, limit = 20 } = req.query;
 
-    const query = { owner: req.user._id, supplier: supplierId, type: 'payment' };
+    const query = {
+      owner: req.user._id,
+      supplier: supplierId,
+      $or: [{ type: 'payment' }, { type: 'adjustment', referenceId: { $ne: null } }],
+    };
 
     if (paymentMethod) query.paymentMethod = paymentMethod;
 
@@ -644,16 +684,36 @@ const getSupplierPaymentHistory = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const [payments, total] = await Promise.all([
+    const [raw, total] = await Promise.all([
       SupplierLedger.find(query)
         .populate('performedBy', 'username email')
         .sort('-transactionDate')
         .skip(skip)
-        .limit(limitNum),
+        .limit(limitNum)
+        .lean(),
       SupplierLedger.countDocuments(query),
     ]);
 
-    const totalAmount = payments.reduce((sum, p) => sum + p.debit, 0);
+    const payments = raw.map(p => ({
+      _id: p._id,
+      supplier: p.supplier,
+      type: p.type,
+      direction: p.debit > 0 ? 'debit' : 'credit',
+      amount: p.debit > 0 ? p.debit : p.credit,
+      debit: p.debit,
+      credit: p.credit,
+      balanceAfter: p.balanceAfter,
+      reference: p.reference,
+      referenceId: p.referenceId,
+      description: p.description,
+      paymentMethod: p.paymentMethod,
+      performedBy: p.performedBy,
+      paymentDate: p.transactionDate,
+      transactionDate: p.transactionDate,
+      createdAt: p.createdAt,
+    }));
+
+    const totalAmount = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
     return res.json({
       message: 'Supplier payments fetched',

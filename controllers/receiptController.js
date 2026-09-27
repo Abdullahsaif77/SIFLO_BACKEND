@@ -28,11 +28,15 @@ const getCustomerPaymentReceipt = async (req, res) => {
       .populate('performedBy', 'username');
 
     if (!ledger) {
-      return res.status(404).json({ message: 'Payment entry not found' });
+      return res.status(404).json({ message: 'Ledger entry not found' });
     }
 
-    if (ledger.type !== 'payment') {
-      return res.status(400).json({ message: 'Not a payment entry' });
+    // Allow payment entries AND reversal adjustments
+    const isPayment = ledger.type === 'payment';
+    const isReversal = ledger.type === 'adjustment' && ledger.referenceId != null;
+
+    if (!isPayment && !isReversal) {
+      return res.status(400).json({ message: 'Not a payment or reversal entry' });
     }
 
     const business = await BusinessInfo.findOne({ owner: req.user._id });
@@ -51,7 +55,9 @@ const getCustomerPaymentReceipt = async (req, res) => {
       partyName: ledger.customer?.name || '-',
       balanceBefore: prevLedger
         ? prevLedger.balanceAfter
-        : ledger.balanceAfter + ledger.credit - ledger.debit,
+        : ledger.balanceAfter + (ledger.credit || 0) - (ledger.debit || 0),
+      isReversal,
+      isPayment,
     };
 
     const format = req.query.format || 'json';
@@ -87,8 +93,11 @@ const getSupplierPaymentReceipt = async (req, res) => {
       return res.status(404).json({ message: 'Payment entry not found' });
     }
 
-    if (ledger.type !== 'payment') {
-      return res.status(400).json({ message: 'Not a payment entry' });
+    const isPayment = ledger.type === 'payment';
+    const isReversal = ledger.type === 'adjustment' && ledger.referenceId != null;
+
+    if (!isPayment && !isReversal) {
+      return res.status(400).json({ message: 'Not a payment or reversal entry' });
     }
 
     const business = await BusinessInfo.findOne({ owner: req.user._id });
