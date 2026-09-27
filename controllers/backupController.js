@@ -4,8 +4,11 @@ const path = require('path');
 const mongoose = require('mongoose');
 
 const BackupLog = require('../models/BackupLog');
-const { COLLECTIONS, mergeCollection } = require('../utils/exportImport');
+const { getCollectionNames, mergeCollection } = require('../utils/exportImport');
 
+// ─────────────────────────────────────────────
+// EXPORT ALL
+// ─────────────────────────────────────────────
 const exportAll = async (req, res) => {
   const log = await BackupLog.create({
     type: 'export',
@@ -18,14 +21,23 @@ const exportAll = async (req, res) => {
   try {
     const data = {};
     const counts = {};
+    const collections = getCollectionNames();
 
-    for (const name of COLLECTIONS) {
+    if (collections.length === 0) {
+      log.status = 'failed';
+      log.errorMessage = 'No models registered with mongoose';
+      await log.save();
+      return res.status(500).json({ message: 'No models registered with mongoose' });
+    }
+
+    for (const name of collections) {
       try {
         const Model = mongoose.model(name);
         const docs = await Model.find({ owner: req.user._id }).lean();
         data[name] = docs;
         counts[name] = docs.length;
       } catch (err) {
+        console.error(`[Backup] export failed for "${name}":`, err.message);
         data[name] = [];
         counts[name] = 0;
       }
@@ -61,6 +73,9 @@ const exportAll = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// IMPORT ALL
+// ─────────────────────────────────────────────
 const importAll = async (req, res) => {
   const log = await BackupLog.create({
     type: 'import',
@@ -96,8 +111,9 @@ const importAll = async (req, res) => {
 
     const summary = {};
     const totalStats = { inserted: 0, skipped: 0, failed: 0 };
+    const collections = getCollectionNames();
 
-    for (const name of COLLECTIONS) {
+    for (const name of collections) {
       const docs = payload.data[name];
       if (!Array.isArray(docs) || docs.length === 0) {
         summary[name] = { inserted: 0, skipped: 0, failed: 0 };
@@ -114,6 +130,7 @@ const importAll = async (req, res) => {
         totalStats.skipped += result.skipped;
         totalStats.failed += result.failed;
       } catch (err) {
+        console.error(`[Backup] import failed for "${name}":`, err.message);
         summary[name] = { error: err.message };
       }
     }
@@ -137,6 +154,9 @@ const importAll = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// GET BACKUP LOGS
+// ─────────────────────────────────────────────
 const getBackupLogs = async (req, res) => {
   try {
     const { type, status, page = 1, limit = 20 } = req.query;
@@ -171,6 +191,9 @@ const getBackupLogs = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// GET SINGLE BACKUP LOG
+// ─────────────────────────────────────────────
 const getBackupLog = async (req, res) => {
   try {
     const log = await BackupLog.findOne({
@@ -191,24 +214,37 @@ const getBackupLog = async (req, res) => {
   }
 };
 
+// ─────────────────────────────────────────────
+// DATA SUMMARY
+// ─────────────────────────────────────────────
 const getDataSummary = async (req, res) => {
   try {
     const counts = {};
+    const collections = getCollectionNames();
 
-    for (const name of COLLECTIONS) {
+    if (collections.length === 0) {
+      console.warn(
+        '[Backup] No models registered with mongoose. ' +
+          'Make sure your model files are required before mounting routes.'
+      );
+    }
+
+    for (const name of collections) {
       try {
         const Model = mongoose.model(name);
-        counts[name] = await Model.countDocuments({ owner: req.user._id });
+        const count = await Model.countDocuments({ owner: req.user._id });
+        counts[name] = count;
       } catch (err) {
+        console.error(`[Backup] summary failed for "${name}":`, err.message);
         counts[name] = 0;
       }
     }
 
-    return res.json({
-      counts,
-      total: Object.values(counts).reduce((sum, c) => sum + c, 0),
-    });
+    const total = Object.values(counts).reduce((sum, c) => sum + c, 0);
+
+    return res.json({ counts, total });
   } catch (error) {
+    console.error('[Backup] summary error:', error);
     return res.status(500).json({ message: error.message });
   }
 };

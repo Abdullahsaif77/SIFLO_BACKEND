@@ -1,29 +1,27 @@
+// utils/exportImport.js
 const mongoose = require('mongoose');
 
-// Collections to export/import in order
-const COLLECTIONS = [
-  'categories',
-  'brands',
-  'products',
-  'customers',
-  'suppliers',
-  'inventory',
-  'stockmovements',
-  'sales',
-  'purchases',
-  'customerledgers',
-  'supplierledgers',
-  'salereturns',
-  'purchasereturns',
-  'expenses',
-  'expensecategories',
-  'cashsessions',
-  'cashtransactions',
-  'counters',
-];
+const EXCLUDED_MODELS = ['User', 'BackupLog', 'BusinessInfo', 'Session'];
 
-// Convert Date strings to Date objects, ObjectId strings to ObjectIds
+function getCollectionNames() {
+  const names = mongoose.modelNames();
+
+  if (!names || names.length === 0) {
+    console.warn(
+      '[Backup] No models registered with mongoose. ' +
+        'Make sure your model files are required before calling backup endpoints.'
+    );
+    return [];
+  }
+
+  return names.filter(n => !EXCLUDED_MODELS.includes(n));
+}
+
 function reviveDocument(doc) {
+  if (doc === null || doc === undefined) return doc;
+  if (Array.isArray(doc)) return doc.map(reviveDocument);
+  if (typeof doc !== 'object') return doc;
+
   const revived = { ...doc };
 
   for (const key of Object.keys(revived)) {
@@ -31,14 +29,17 @@ function reviveDocument(doc) {
 
     if (value === null || value === undefined) continue;
 
-    // ObjectId
+    // _id → ObjectId
     if (key === '_id' && typeof value === 'string') {
-      revived[key] = new mongoose.Types.ObjectId(value);
+      try {
+        revived[key] = new mongoose.Types.ObjectId(value);
+      } catch (e) {
+        // Not a valid ObjectId — leave as-is
+      }
       continue;
     }
 
-    // Nested ObjectId refs (end with common names) — skip, they'll be handled if needed
-    // Handle Date fields
+    // ISO date string → Date
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
       const date = new Date(value);
       if (!isNaN(date.getTime())) {
@@ -47,15 +48,16 @@ function reviveDocument(doc) {
       }
     }
 
-    // Arrays
+    // Recurse into arrays
     if (Array.isArray(value)) {
       revived[key] = value.map(v => {
         if (v && typeof v === 'object') return reviveDocument(v);
         return v;
       });
+      continue;
     }
 
-    // Nested objects
+    // Recurse into nested objects (but not Dates, which are objects too)
     if (value && typeof value === 'object' && !(value instanceof Date)) {
       revived[key] = reviveDocument(value);
     }
@@ -64,7 +66,10 @@ function reviveDocument(doc) {
   return revived;
 }
 
-// Merge: insert only if _id doesn't exist
+// ----------------------------------------------------------------
+// Merge: insert each document only if its _id doesn't already exist.
+// Uses the raw collection driver so nothing is overwritten.
+// ----------------------------------------------------------------
 async function mergeCollection(Model, docs) {
   const result = { inserted: 0, skipped: 0, failed: 0 };
 
@@ -89,4 +94,8 @@ async function mergeCollection(Model, docs) {
   return result;
 }
 
-module.exports = { COLLECTIONS, reviveDocument, mergeCollection };
+module.exports = {
+  getCollectionNames,
+  reviveDocument,
+  mergeCollection,
+};
