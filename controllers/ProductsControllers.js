@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const Category = require('../models/Category');
+const Inventory = require('../models/Inventory');
 const Product = require('../models/products');
 
 const createProduct = async (req, res) => {
@@ -242,6 +243,11 @@ const updateProduct = async (req, res) => {
       updateData,
       { new: true, runValidators: true }
     ).populate('category', 'name description');
+    await Inventory.findOneAndUpdate(
+      { product: product._id },
+      { $set: { minimumStockLevel: updateData.minimumStockLevel } },
+      { new: true }
+    );
 
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
