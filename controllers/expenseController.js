@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 
+const CashSession = require('../models/CashSession');
+const CashTransaction = require('../models/CashTransaction');
 const Expense = require('../models/Expense');
 const ExpenseCategory = require('../models/ExpenseCategory');
 const getNextExpenseNumber = require('../utils/getNextExpenseNumber');
@@ -21,13 +23,11 @@ const parseLocalDate = value => {
   if (value instanceof Date) return value;
   const str = String(value).trim();
 
-  // "YYYY-MM-DD" → local midnight
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
   if (m) {
     const [, y, mo, d] = m;
     return new Date(Number(y), Number(mo) - 1, Number(d), 0, 0, 0, 0);
   }
-  // ISO with Z or offset → respect as-is
   return new Date(str);
 };
 
@@ -43,6 +43,99 @@ const parseLocalDateEnd = value => {
   return parseLocalDate(str);
 };
 
+// ================================================================
+// HELPER — write a cash-out transaction into the open session
+// ================================================================
+async function recordCashOut({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+  if (!session) return null;
+
+  const newBalance = session.expectedCash - amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'out',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+// ================================================================
+// HELPER — write a cash-in transaction into the open session
+// ================================================================
+async function recordCashIn({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+  if (!session) return null;
+
+  const newBalance = session.expectedCash + amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'in',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+// ================================================================
+// CREATE EXPENSE
+// ================================================================
 const createExpense = async (req, res) => {
   try {
     const {
@@ -80,12 +173,26 @@ const createExpense = async (req, res) => {
       categoryName: cat.name,
       amount,
       paymentMethod,
-      expenseDate: expenseDate ? parseLocalDate(expenseDate) : new Date(), // 🔧 FIX
+      expenseDate: expenseDate ? parseLocalDate(expenseDate) : new Date(),
       reference,
       description,
       notes,
       createdBy: req.user ? req.user._id : null,
     });
+
+    // ---- Cash session integration (cash expenses only) ----
+    if (paymentMethod === 'cash') {
+      await recordCashOut({
+        ownerId: req.user._id,
+        amount: Number(amount),
+        type: 'expense',
+        reference: expenseNumber,
+        referenceId: expense._id,
+        description: description || `Expense ${expenseNumber}`,
+        paymentMethod,
+        userId: req.user ? req.user._id : null,
+      });
+    }
 
     return res.status(201).json({
       message: 'Expense created successfully',
@@ -99,6 +206,9 @@ const createExpense = async (req, res) => {
   }
 };
 
+// ================================================================
+// GET EXPENSES (unchanged)
+// ================================================================
 const getExpenses = async (req, res) => {
   try {
     const {
@@ -115,9 +225,7 @@ const getExpenses = async (req, res) => {
       limit = 10,
     } = req.query;
 
-    // 🔧 FIX: build a "find" query (strings ok, Mongoose casts) …
     const findQuery = { owner: req.user._id };
-    // 🔧 FIX: … and a separate aggregate match (must have real ObjectIds)
     const aggMatch = { owner: toObjectId(req.user._id) };
 
     if (search) {
@@ -136,7 +244,7 @@ const getExpenses = async (req, res) => {
         return res.status(400).json({ message: 'Invalid category id' });
       }
       findQuery.category = catId;
-      aggMatch.category = catId; // 🔧 FIX: real ObjectId for aggregate
+      aggMatch.category = catId;
     }
 
     if (paymentMethod) {
@@ -167,12 +275,12 @@ const getExpenses = async (req, res) => {
       findQuery.expenseDate = {};
       aggMatch.expenseDate = {};
       if (from) {
-        const f = parseLocalDate(from); // 🔧 FIX: local time
+        const f = parseLocalDate(from);
         findQuery.expenseDate.$gte = f;
         aggMatch.expenseDate.$gte = f;
       }
       if (to) {
-        const t = parseLocalDateEnd(to); // 🔧 FIX: end of local day
+        const t = parseLocalDateEnd(to);
         findQuery.expenseDate.$lte = t;
         aggMatch.expenseDate.$lte = t;
       }
@@ -193,7 +301,7 @@ const getExpenses = async (req, res) => {
         .limit(limitNum),
       Expense.countDocuments(findQuery),
       Expense.aggregate([
-        { $match: aggMatch }, // 🔧 FIX: now uses real ObjectIds
+        { $match: aggMatch },
         { $group: { _id: null, sum: { $sum: '$amount' } } },
       ]),
     ]);
@@ -265,6 +373,15 @@ const searchExpenses = async (req, res) => {
   }
 };
 
+// ================================================================
+// UPDATE EXPENSE
+// ================================================================
+// Note: we don't touch the cash drawer here.
+// Reasons:
+//  - If the amount changed, we'd have to undo the old cash-out and write a new one.
+//  - If the payment method changed from cash → bank, we'd need to refund cash.
+//  - The safe, auditable pattern is: cancel the old expense, create a new one.
+// If you *do* want inline edits to adjust the drawer, tell me and I'll wire it.
 const updateExpense = async (req, res) => {
   try {
     const { category, amount, paymentMethod, expenseDate, reference, description, notes } =
@@ -273,7 +390,7 @@ const updateExpense = async (req, res) => {
     const updateData = {};
     if (amount !== undefined) updateData.amount = amount;
     if (paymentMethod !== undefined) updateData.paymentMethod = paymentMethod;
-    if (expenseDate !== undefined) updateData.expenseDate = parseLocalDate(expenseDate); // 🔧 FIX
+    if (expenseDate !== undefined) updateData.expenseDate = parseLocalDate(expenseDate);
     if (reference !== undefined) updateData.reference = reference;
     if (description !== undefined) updateData.description = description;
     if (notes !== undefined) updateData.notes = notes;
@@ -316,6 +433,11 @@ const updateExpense = async (req, res) => {
   }
 };
 
+// ================================================================
+// DELETE EXPENSE
+// ================================================================
+// If the deleted expense was a cash expense AND it was still active,
+// refund the cash back into the drawer.
 const deleteExpense = async (req, res) => {
   try {
     const expense = await Expense.findOneAndDelete({
@@ -325,6 +447,20 @@ const deleteExpense = async (req, res) => {
 
     if (!expense) {
       return res.status(404).json({ message: 'Expense not found' });
+    }
+
+    // Only refund cash if the expense was a cash one and wasn't already cancelled
+    if (expense.paymentMethod === 'cash' && expense.status !== 'cancelled') {
+      await recordCashIn({
+        ownerId: req.user._id,
+        amount: Number(expense.amount),
+        type: 'refund',
+        reference: expense.expenseNumber,
+        referenceId: expense._id,
+        description: `Deleted expense ${expense.expenseNumber}`,
+        paymentMethod: 'cash',
+        userId: req.user ? req.user._id : null,
+      });
     }
 
     return res.json({
@@ -339,21 +475,46 @@ const deleteExpense = async (req, res) => {
   }
 };
 
+// ================================================================
+// CANCEL EXPENSE
+// ================================================================
+// Cancelling a cash expense returns the money to the drawer.
 const cancelExpense = async (req, res) => {
   try {
-    const expense = await Expense.findOneAndUpdate(
-      { _id: req.params.id, owner: req.user._id },
-      { status: 'cancelled' },
-      { new: true }
-    );
+    // Fetch first so we know if it was cash, and check it isn't already cancelled
+    const existing = await Expense.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
 
-    if (!expense) {
+    if (!existing) {
       return res.status(404).json({ message: 'Expense not found' });
+    }
+
+    if (existing.status === 'cancelled') {
+      return res.status(400).json({ message: 'Expense is already cancelled' });
+    }
+
+    existing.status = 'cancelled';
+    await existing.save();
+
+    // Refund cash if it was a cash expense
+    if (existing.paymentMethod === 'cash') {
+      await recordCashIn({
+        ownerId: req.user._id,
+        amount: Number(existing.amount),
+        type: 'refund',
+        reference: existing.expenseNumber,
+        referenceId: existing._id,
+        description: `Cancelled expense ${existing.expenseNumber}`,
+        paymentMethod: 'cash',
+        userId: req.user ? req.user._id : null,
+      });
     }
 
     return res.json({
       message: 'Expense cancelled successfully',
-      expense,
+      expense: existing,
     });
   } catch (error) {
     if (error.kind === 'ObjectId') {
@@ -363,11 +524,13 @@ const cancelExpense = async (req, res) => {
   }
 };
 
+// ================================================================
+// EXPENSE STATS (unchanged)
+// ================================================================
 const getExpenseStats = async (req, res) => {
   try {
     const { from, to, category, status = 'active' } = req.query;
 
-    // 🔧 FIX: real ObjectIds for aggregate
     const match = {
       owner: toObjectId(req.user._id),
       status,
@@ -383,8 +546,8 @@ const getExpenseStats = async (req, res) => {
 
     if (from || to) {
       match.expenseDate = {};
-      if (from) match.expenseDate.$gte = parseLocalDate(from); // 🔧 FIX
-      if (to) match.expenseDate.$lte = parseLocalDateEnd(to); // 🔧 FIX
+      if (from) match.expenseDate.$gte = parseLocalDate(from);
+      if (to) match.expenseDate.$lte = parseLocalDateEnd(to);
     }
 
     const byCategory = await Expense.aggregate([

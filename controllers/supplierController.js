@@ -1,9 +1,98 @@
+const CashSession = require('../models/CashSession');
+const CashTransaction = require('../models/CashTransaction');
 const Supplier = require('../models/Supplier');
 const SupplierLedger = require('../models/SupplierLedger');
 const getNextPaymentNumber = require('../utils/getNextPaymentNumber');
 
+// ================================================================
+// HELPERS — write a cash movement into the currently open session
+// ================================================================
+async function recordCashIn({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+  if (!session) return null;
+
+  const newBalance = session.expectedCash + amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'in',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+async function recordCashOut({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+  if (!session) return null;
+
+  const newBalance = session.expectedCash - amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'out',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
 // ─────────────────────────────────────────────
-// CREATE SUPPLIER
+// CREATE SUPPLIER  (unchanged)
 // ─────────────────────────────────────────────
 const createSupplier = async (req, res) => {
   try {
@@ -75,7 +164,7 @@ const createSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// GET SUPPLIERS
+// GET SUPPLIERS  (unchanged)
 // ─────────────────────────────────────────────
 const getSuppliers = async (req, res) => {
   try {
@@ -121,7 +210,7 @@ const getSuppliers = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// GET SINGLE SUPPLIER
+// GET SINGLE SUPPLIER  (unchanged)
 // ─────────────────────────────────────────────
 const getSupplier = async (req, res) => {
   try {
@@ -144,7 +233,7 @@ const getSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// UPDATE SUPPLIER
+// UPDATE SUPPLIER  (unchanged)
 // ─────────────────────────────────────────────
 const updateSupplier = async (req, res) => {
   try {
@@ -172,6 +261,7 @@ const updateSupplier = async (req, res) => {
     if (creditLimit !== undefined) updateData.creditLimit = creditLimit;
     if (supplierType !== undefined) updateData.supplierType = supplierType;
     if (openingBalance !== undefined) updateData.openingBalance = openingBalance;
+    if (openingBalance !== undefined) updateData.currentBalance = openingBalance;
 
     if (Object.keys(updateData).length === 0) {
       return res.status(400).json({ message: 'No fields to update' });
@@ -203,7 +293,7 @@ const updateSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// DELETE SUPPLIER
+// DELETE SUPPLIER  (unchanged)
 // ─────────────────────────────────────────────
 const deleteSupplier = async (req, res) => {
   try {
@@ -229,7 +319,7 @@ const deleteSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// DEACTIVATE / ACTIVATE
+// DEACTIVATE / ACTIVATE  (unchanged)
 // ─────────────────────────────────────────────
 const deactivateSupplier = async (req, res) => {
   try {
@@ -280,7 +370,7 @@ const activateSupplier = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SEARCH SUPPLIERS
+// SEARCH SUPPLIERS  (unchanged)
 // ─────────────────────────────────────────────
 const searchSuppliers = async (req, res) => {
   try {
@@ -310,7 +400,7 @@ const searchSuppliers = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// PURCHASE HISTORY
+// PURCHASE HISTORY  (unchanged)
 // ─────────────────────────────────────────────
 const getPurchaseHistory = async (req, res) => {
   try {
@@ -343,7 +433,7 @@ const getPurchaseHistory = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// PAYMENTS MADE (payments + their reversals)
+// PAYMENTS MADE  (unchanged — read-only)
 // ─────────────────────────────────────────────
 const getPayments = async (req, res) => {
   try {
@@ -354,7 +444,6 @@ const getPayments = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    // Include payments AND adjustment entries that reverse a payment
     const query = {
       owner: req.user._id,
       supplier: supplierId,
@@ -371,7 +460,6 @@ const getPayments = async (req, res) => {
       SupplierLedger.countDocuments(query),
     ]);
 
-    // Normalize: expose amount + direction + paymentDate
     const payments = raw.map(p => ({
       _id: p._id,
       supplier: p.supplier,
@@ -412,7 +500,7 @@ const getPayments = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// RETURNS TO SUPPLIER
+// RETURNS TO SUPPLIER  (unchanged — read-only)
 // ─────────────────────────────────────────────
 const getReturns = async (req, res) => {
   try {
@@ -445,7 +533,7 @@ const getReturns = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// OUTSTANDING BALANCE
+// OUTSTANDING BALANCE  (unchanged)
 // ─────────────────────────────────────────────
 const getOutstandingBalance = async (req, res) => {
   try {
@@ -476,7 +564,7 @@ const getOutstandingBalance = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER STATEMENT
+// SUPPLIER STATEMENT  (unchanged)
 // ─────────────────────────────────────────────
 const getStatement = async (req, res) => {
   try {
@@ -531,7 +619,7 @@ const getStatement = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER LEDGER
+// SUPPLIER LEDGER  (unchanged)
 // ─────────────────────────────────────────────
 const getLedger = async (req, res) => {
   try {
@@ -572,7 +660,7 @@ const getLedger = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER PAYMENT (make payment)
+// SUPPLIER PAYMENT — cash-out if paid in cash
 // ─────────────────────────────────────────────
 const supplierPayments = async (req, res) => {
   try {
@@ -614,7 +702,6 @@ const supplierPayments = async (req, res) => {
     supplier.lastTransactionAt = new Date();
     await supplier.save();
 
-    // ✅ Generate proper payment number
     const paymentNumber = reference || (await getNextPaymentNumber(req.user._id));
 
     const ledgerEntry = await SupplierLedger.create({
@@ -631,6 +718,22 @@ const supplierPayments = async (req, res) => {
       performedBy: req.user._id,
       transactionDate: paymentDate ? new Date(paymentDate) : new Date(),
     });
+
+    // ---- Cash session integration ----
+    // Cash paid to a supplier leaves the drawer.
+    // Bank / cheque / online / card do NOT touch the drawer.
+    if (paymentMethod === 'cash') {
+      await recordCashOut({
+        ownerId: req.user._id,
+        amount: Number(amount),
+        type: 'supplier_payment',
+        reference: paymentNumber,
+        referenceId: ledgerEntry._id,
+        description: description || `Supplier payment ${paymentNumber}`,
+        paymentMethod,
+        userId: req.user._id,
+      });
+    }
 
     return res.status(201).json({
       message: 'Payment recorded successfully',
@@ -659,7 +762,7 @@ const supplierPayments = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER PAYMENT HISTORY (payments + reversals)
+// SUPPLIER PAYMENT HISTORY  (unchanged — read-only)
 // ─────────────────────────────────────────────
 const getSupplierPaymentHistory = async (req, res) => {
   try {
@@ -734,7 +837,7 @@ const getSupplierPaymentHistory = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// UNDO SUPPLIER PAYMENT
+// UNDO SUPPLIER PAYMENT — cash-in (reverse of cash-out)
 // ─────────────────────────────────────────────
 const undoSupplierPayment = async (req, res) => {
   try {
@@ -780,6 +883,22 @@ const undoSupplierPayment = async (req, res) => {
       performedBy: req.user._id,
     });
 
+    // ---- Cash session integration ----
+    // We recorded a cash-OUT when the payment went out.
+    // Undoing means the cash physically returns to the drawer.
+    if (payment.paymentMethod === 'cash') {
+      await recordCashIn({
+        ownerId: req.user._id,
+        amount: Number(payment.debit),
+        type: 'refund',
+        reference: payment.reference,
+        referenceId: payment._id,
+        description: `Undo payment ${payment.reference}`,
+        paymentMethod: 'cash',
+        userId: req.user._id,
+      });
+    }
+
     return res.json({
       message: 'Payment undone successfully',
       newBalance: supplier.currentBalance,
@@ -794,7 +913,7 @@ const undoSupplierPayment = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER LEDGER SUMMARY
+// SUPPLIER LEDGER SUMMARY  (unchanged)
 // ─────────────────────────────────────────────
 const getSupplierLedgerSummary = async (req, res) => {
   try {
@@ -874,7 +993,7 @@ const getSupplierLedgerSummary = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER BALANCE HISTORY
+// SUPPLIER BALANCE HISTORY  (unchanged)
 // ─────────────────────────────────────────────
 const getSupplierBalanceHistory = async (req, res) => {
   try {

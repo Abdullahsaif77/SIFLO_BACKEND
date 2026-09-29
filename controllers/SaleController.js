@@ -1,3 +1,5 @@
+const CashSession = require('../models/CashSession');
+const CashTransaction = require('../models/CashTransaction');
 const Customer = require('../models/Customer');
 const CustomerLedger = require('../models/CustomerLedger');
 const Inventory = require('../models/Inventory');
@@ -6,6 +8,101 @@ const Sale = require('../models/Sale');
 const StockMovement = require('../models/StockMovement');
 const getNextInvoiceNumber = require('../utils/getNextInvoiceNumber');
 
+// ================================================================
+// HELPER — write a cash-in transaction into the open session (if any)
+// ================================================================
+async function recordCashIn({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+
+  if (!session) return null;
+
+  const newBalance = session.expectedCash + amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'in',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+// ================================================================
+// HELPER — write a cash-out transaction into the open session (if any)
+// ================================================================
+async function recordCashOut({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+
+  if (!session) return null;
+
+  const newBalance = session.expectedCash - amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'out',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+// ================================================================
+// CREATE SALE
+// ================================================================
 const createSale = async (req, res) => {
   try {
     const {
@@ -156,6 +253,7 @@ const createSale = async (req, res) => {
       profitMargin,
     });
 
+    // ---- Stock decrement ----
     for (const item of preparedItems) {
       const inventory = await Inventory.findOneAndUpdate(
         {
@@ -192,6 +290,7 @@ const createSale = async (req, res) => {
       });
     }
 
+    // ---- Customer ledger (for credit / partial) ----
     if (customer && remainingAmount > 0) {
       const newBalance = customer.currentBalance + remainingAmount;
 
@@ -218,6 +317,22 @@ const createSale = async (req, res) => {
       });
     }
 
+    // ---- Cash session integration (cash payments only) ----
+    // Only cash physically hits the drawer.
+    // Card / bank / online / credit do NOT touch the cash drawer.
+    if (paymentMethod === 'cash' && paidAmount > 0) {
+      await recordCashIn({
+        ownerId: req.user._id,
+        amount: paidAmount,
+        type: 'sale',
+        reference: invoiceNumber,
+        referenceId: sale._id,
+        description: `Sale ${invoiceNumber}`,
+        paymentMethod,
+        userId: req.user ? req.user._id : null,
+      });
+    }
+
     return res.status(201).json({
       message: 'Sale created successfully',
       sale,
@@ -230,6 +345,9 @@ const createSale = async (req, res) => {
   }
 };
 
+// ================================================================
+// GET / SEARCH / FILTER  (unchanged)
+// ================================================================
 const getSales = async (req, res) => {
   try {
     const {
@@ -404,6 +522,9 @@ const filterSales = async (req, res) => {
   }
 };
 
+// ================================================================
+// CANCEL SALE
+// ================================================================
 const cancelSale = async (req, res) => {
   try {
     const saleId = req.params.id;
@@ -423,6 +544,7 @@ const cancelSale = async (req, res) => {
       });
     }
 
+    // ---- Restore stock ----
     for (const item of sale.items) {
       const inventory = await Inventory.findOneAndUpdate(
         { owner: req.user._id, product: item.product },
@@ -454,6 +576,7 @@ const cancelSale = async (req, res) => {
       });
     }
 
+    // ---- Reverse customer ledger (credit / partial) ----
     if (sale.customer && sale.remainingAmount > 0) {
       const customer = await Customer.findOne({
         _id: sale.customer,
@@ -487,6 +610,21 @@ const cancelSale = async (req, res) => {
       }
     }
 
+    // ---- Cash session integration: refund cash OUT of drawer ----
+    // Only when the original sale was a cash sale AND cash was received.
+    if (sale.paymentMethod === 'cash' && sale.paidAmount > 0) {
+      await recordCashOut({
+        ownerId: req.user._id,
+        amount: sale.paidAmount,
+        type: 'refund',
+        reference: sale.invoiceNumber,
+        referenceId: sale._id,
+        description: `Cancelled sale ${sale.invoiceNumber}: ${reason}`,
+        paymentMethod: sale.paymentMethod,
+        userId: req.user ? req.user._id : null,
+      });
+    }
+
     sale.status = 'cancelled';
     sale.notes = sale.notes ? `${sale.notes} | Cancelled: ${reason}` : `Cancelled: ${reason}`;
     await sale.save();
@@ -503,6 +641,9 @@ const cancelSale = async (req, res) => {
   }
 };
 
+// ================================================================
+// UPDATE SALE STATUS (unchanged)
+// ================================================================
 const updateSaleStatus = async (req, res) => {
   try {
     const { status } = req.body;
@@ -540,6 +681,9 @@ const updateSaleStatus = async (req, res) => {
   }
 };
 
+// ================================================================
+// DAILY SALES (unchanged)
+// ================================================================
 const getDailySales = async (req, res) => {
   try {
     const { date, from, to } = req.query;
@@ -661,6 +805,9 @@ const getDailySales = async (req, res) => {
   }
 };
 
+// ================================================================
+// DAILY BREAKDOWN (unchanged)
+// ================================================================
 const getDailyBreakdown = async (req, res) => {
   try {
     const { from, to } = req.query;

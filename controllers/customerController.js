@@ -1,7 +1,101 @@
+const CashSession = require('../models/CashSession');
+const CashTransaction = require('../models/CashTransaction');
 const Customer = require('../models/Customer');
 const CustomerLedger = require('../models/CustomerLedger');
 const getNextPaymentNumber = require('../utils/getNextPaymentNumber');
 
+// ================================================================
+// HELPERS — write a cash movement into the currently open session
+// ================================================================
+async function recordCashIn({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+  if (!session) return null;
+
+  const newBalance = session.expectedCash + amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'in',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+    transactionDate: new Date(), // ✅ explicit server time
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+async function recordCashOut({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+  if (!session) return null;
+
+  const newBalance = session.expectedCash - amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'out',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+    transactionDate: new Date(), // ✅ explicit server time
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+// ================================================================
+// CREATE CUSTOMER
+// ================================================================
 const createCustomer = async (req, res) => {
   try {
     const { name, phone, email, address, notes, openingBalance, creditLimit, customerType } =
@@ -44,6 +138,7 @@ const createCustomer = async (req, res) => {
         balanceAfter: opening,
         description: 'Opening balance',
         performedBy: req.user._id,
+        transactionDate: new Date(), // ✅ explicit server time
       });
     }
 
@@ -59,6 +154,9 @@ const createCustomer = async (req, res) => {
   }
 };
 
+// ================================================================
+// GET / SEARCH / UPDATE / DELETE  (all unchanged)
+// ================================================================
 const getCustomers = async (req, res) => {
   try {
     const { search, status, customerType, sort, page = 1, limit = 10 } = req.query;
@@ -253,6 +351,9 @@ const searchCustomers = async (req, res) => {
   }
 };
 
+// ================================================================
+// CUSTOMER PAYMENT — record a payment + cash-in if method is cash
+// ================================================================
 const customerPayments = async (req, res) => {
   try {
     const {
@@ -286,9 +387,12 @@ const customerPayments = async (req, res) => {
     }
 
     const newBalance = customer.currentBalance - amount;
+    // ✅ One timestamp captured once, reused everywhere. Never re-parsed,
+    //    never client-influenced, never the schema default.
+    const now = new Date();
 
     customer.currentBalance = newBalance;
-    customer.lastTransactionAt = new Date();
+    customer.lastTransactionAt = now;
     await customer.save();
 
     const paymentNumber = reference || (await getNextPaymentNumber(req.user._id));
@@ -305,7 +409,22 @@ const customerPayments = async (req, res) => {
       description: description || `Customer payment ${paymentNumber}`,
       paymentMethod,
       performedBy: req.user._id,
+      transactionDate: now, // ✅ explicit — bypasses any schema default
     });
+
+    // ---- Cash session integration ----
+    if (paymentMethod === 'cash') {
+      await recordCashIn({
+        ownerId: req.user._id,
+        amount: Number(amount),
+        type: 'customer_payment',
+        reference: paymentNumber,
+        referenceId: ledgerEntry._id,
+        description: description || `Customer payment ${paymentNumber}`,
+        paymentMethod,
+        userId: req.user._id,
+      });
+    }
 
     return res.status(201).json({
       message: 'Payment recorded successfully',
@@ -323,6 +442,9 @@ const customerPayments = async (req, res) => {
   }
 };
 
+// ================================================================
+// UNDO CUSTOMER PAYMENT — reverse the ledger entry + cash-out
+// ================================================================
 const undoCustomerPayment = async (req, res) => {
   try {
     const paymentId = req.params.paymentId;
@@ -347,8 +469,10 @@ const undoCustomerPayment = async (req, res) => {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
+    const now = new Date();
+
     customer.currentBalance += payment.credit;
-    customer.lastTransactionAt = new Date();
+    customer.lastTransactionAt = now;
     await customer.save();
 
     await CustomerLedger.create({
@@ -363,7 +487,22 @@ const undoCustomerPayment = async (req, res) => {
       description: `Undo payment ${payment.reference}`,
       paymentMethod: payment.paymentMethod,
       performedBy: req.user._id,
+      transactionDate: now, // ✅ explicit — matches payment time logic
     });
+
+    // ---- Cash session integration ----
+    if (payment.paymentMethod === 'cash') {
+      await recordCashOut({
+        ownerId: req.user._id,
+        amount: Number(payment.credit),
+        type: 'refund',
+        reference: payment.reference,
+        referenceId: payment._id,
+        description: `Undo payment ${payment.reference}`,
+        paymentMethod: 'cash',
+        userId: req.user._id,
+      });
+    }
 
     return res.json({
       message: 'Payment undone successfully',
@@ -378,6 +517,9 @@ const undoCustomerPayment = async (req, res) => {
   }
 };
 
+// ================================================================
+// READ-ONLY QUERIES (unchanged)
+// ================================================================
 const getCustomerPaymentHistory = async (req, res) => {
   try {
     const { customerId } = req.params;
@@ -411,8 +553,6 @@ const getCustomerPaymentHistory = async (req, res) => {
       CustomerLedger.countDocuments(query),
     ]);
 
-    // Normalize: expose `amount` and `direction` so the frontend
-    // doesn't have to know about debit/credit.
     const payments = raw.map(p => ({
       _id: p._id,
       customer: p.customer,
@@ -489,7 +629,6 @@ const getCustomerLedger = async (req, res) => {
       CustomerLedger.countDocuments(query),
     ]);
 
-    // Normalize to `amount` / `direction` for the UI.
     const entries = raw.map(e => ({
       _id: e._id,
       customer: e.customer,
@@ -562,7 +701,6 @@ const getCustomerStatement = async (req, res) => {
     const openingBalance = raw.length ? raw[0].balanceAfter - raw[0].debit + raw[0].credit : 0;
     const closingBalance = raw.length ? raw[raw.length - 1].balanceAfter : customer.currentBalance;
 
-    // Normalize entries for the frontend.
     const entries = raw.map(e => ({
       _id: e._id,
       customer: e.customer,
@@ -736,8 +874,6 @@ const getCustomerBalanceHistory = async (req, res) => {
 
     const raw = await CustomerLedger.find(query).sort({ transactionDate: 1 }).lean();
 
-    // Frontend expects `history` (array of { date, balance }).
-    // We also expose the richer point data under `points` for backwards compat.
     const points = raw.map(e => ({
       date: e.transactionDate,
       type: e.type,

@@ -1,3 +1,5 @@
+const CashSession = require('../models/CashSession');
+const CashTransaction = require('../models/CashTransaction');
 const Inventory = require('../models/Inventory');
 const Product = require('../models/products');
 const Purchase = require('../models/Purchase');
@@ -6,6 +8,129 @@ const Supplier = require('../models/Supplier');
 const SupplierLedger = require('../models/SupplierLedger');
 const getNextPurchaseNumber = require('../utils/getNextPurchaseNumber');
 
+// ================================================================
+// HELPER — rebuild supplier.currentBalance from opening + purchases
+// ================================================================
+async function recomputeSupplierBalance(supplierId, ownerId) {
+  const supplier = await Supplier.findOne({
+    _id: supplierId,
+    owner: ownerId,
+  });
+
+  if (!supplier) return 0;
+
+  const purchases = await Purchase.find({
+    owner: ownerId,
+    supplier: supplierId,
+    status: 'completed',
+  });
+
+  const purchaseDue = purchases.reduce((sum, p) => sum + (p.remainingAmount || 0), 0);
+  const balance = (supplier.openingBalance || 0) + purchaseDue;
+
+  await Supplier.findOneAndUpdate(
+    { _id: supplierId, owner: ownerId },
+    { currentBalance: balance, lastTransactionAt: new Date() }
+  );
+
+  return balance;
+}
+
+// ================================================================
+// HELPER — write a cash-out transaction into the open session (if any)
+// ================================================================
+async function recordCashOut({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+
+  if (!session) return null;
+
+  const newBalance = session.expectedCash - amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'out',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+// ================================================================
+// HELPER — write a cash-in transaction into the open session (if any)
+// ================================================================
+async function recordCashIn({
+  ownerId,
+  amount,
+  type,
+  reference,
+  referenceId,
+  description,
+  paymentMethod,
+  userId,
+}) {
+  if (!amount || amount <= 0) return null;
+
+  const session = await CashSession.findOne({
+    owner: ownerId,
+    status: 'open',
+  });
+
+  if (!session) return null;
+
+  const newBalance = session.expectedCash + amount;
+
+  const tx = await CashTransaction.create({
+    owner: ownerId,
+    type,
+    direction: 'in',
+    amount,
+    balanceAfter: newBalance,
+    session: session._id,
+    reference,
+    referenceId,
+    description,
+    paymentMethod,
+    performedBy: userId || null,
+  });
+
+  await CashSession.findOneAndUpdate(
+    { _id: session._id, owner: ownerId },
+    { expectedCash: newBalance }
+  );
+
+  return tx;
+}
+
+// ================================================================
+// CREATE PURCHASE
+// ================================================================
 const createPurchase = async (req, res) => {
   try {
     const {
@@ -117,14 +242,14 @@ const createPurchase = async (req, res) => {
       createdBy: req.user ? req.user._id : null,
     });
 
+    // ---- Update inventory + stock movements ----
     for (const item of preparedItems) {
-      // ✅ FIX: update costPrice on EVERY purchase, not just first insert
       const inventory = await Inventory.findOneAndUpdate(
         { owner: req.user._id, product: item.product },
         {
           $inc: { currentStock: item.quantity },
           $set: {
-            costPrice: item.price, // ← moved from $setOnInsert to $set
+            costPrice: item.price,
             lastMovementAt: new Date(),
             lastRestockedAt: new Date(),
           },
@@ -137,7 +262,6 @@ const createPurchase = async (req, res) => {
         { new: true, upsert: true, setDefaultsOnInsert: true }
       );
 
-      // ✅ Also sync the product's purchasePrice so the UI reflects latest cost
       await Product.updateOne(
         { _id: item.product, owner: req.user._id },
         { $set: { purchasePrice: item.price } }
@@ -160,16 +284,9 @@ const createPurchase = async (req, res) => {
       }
     }
 
+    // ---- Ledger + balance (only when there's an outstanding amount) ----
     if (remainingAmount > 0) {
-      const newBalance = supplier.currentBalance + remainingAmount;
-
-      await Supplier.findOneAndUpdate(
-        { _id: supplier._id, owner: req.user._id },
-        {
-          currentBalance: newBalance,
-          lastTransactionAt: new Date(),
-        }
-      );
+      const newBalance = await recomputeSupplierBalance(supplier._id, req.user._id);
 
       await SupplierLedger.create({
         owner: req.user._id,
@@ -186,6 +303,21 @@ const createPurchase = async (req, res) => {
       });
     }
 
+    // ---- Cash session integration (cash payments only) ----
+    // Cash physically leaves the drawer when you pay the supplier in cash.
+    if (paymentMethod === 'cash' && paidAmount > 0) {
+      await recordCashOut({
+        ownerId: req.user._id,
+        amount: paidAmount,
+        type: 'purchase',
+        reference: invoiceNumber,
+        referenceId: purchase._id,
+        description: `Purchase ${invoiceNumber}`,
+        paymentMethod,
+        userId: req.user ? req.user._id : null,
+      });
+    }
+
     return res.status(201).json({
       message: 'Purchase created successfully',
       purchase,
@@ -198,6 +330,9 @@ const createPurchase = async (req, res) => {
   }
 };
 
+// ================================================================
+// GET / SEARCH / FILTER  (unchanged)
+// ================================================================
 const getPurchases = async (req, res) => {
   try {
     const {
@@ -368,6 +503,9 @@ const filterPurchases = async (req, res) => {
   }
 };
 
+// ================================================================
+// CANCEL PURCHASE
+// ================================================================
 const cancelPurchase = async (req, res) => {
   try {
     const { reason = '' } = req.body;
@@ -386,8 +524,7 @@ const cancelPurchase = async (req, res) => {
       });
     }
 
-    // ✅ FIX: verify every item still has enough stock to remove.
-    //         If any item has been sold past this purchase's qty, block the cancel.
+    // Verify every item still has enough stock to remove
     for (const item of purchase.items) {
       const existing = await Inventory.findOne({
         owner: req.user._id,
@@ -403,15 +540,13 @@ const cancelPurchase = async (req, res) => {
       }
     }
 
-    // ✅ FIX: now actually decrement stock (was incrementing before)
+    // Decrement stock + write movements
     for (const item of purchase.items) {
       const inventory = await Inventory.findOneAndUpdate(
         { owner: req.user._id, product: item.product },
         {
-          $inc: { currentStock: -item.quantity }, // ← negative, we're removing
+          $inc: { currentStock: -item.quantity },
           $set: { lastMovementAt: new Date() },
-          // Note: we intentionally do NOT touch costPrice here.
-          // The last known cost stays until the next purchase updates it.
         },
         { new: true }
       );
@@ -437,6 +572,15 @@ const cancelPurchase = async (req, res) => {
       });
     }
 
+    // Mark cancelled first, THEN recompute balance so the cancelled
+    // purchase is excluded from the sum.
+    purchase.status = 'cancelled';
+    purchase.notes = purchase.notes
+      ? `${purchase.notes} | Cancelled: ${reason}`
+      : `Cancelled: ${reason}`;
+    await purchase.save();
+
+    // Ledger entry + recomputed balance
     if (purchase.remainingAmount > 0) {
       const supplier = await Supplier.findOne({
         _id: purchase.supplier,
@@ -444,15 +588,7 @@ const cancelPurchase = async (req, res) => {
       });
 
       if (supplier) {
-        const newBalance = supplier.currentBalance - purchase.remainingAmount;
-
-        await Supplier.findOneAndUpdate(
-          { _id: supplier._id, owner: req.user._id },
-          {
-            currentBalance: newBalance,
-            lastTransactionAt: new Date(),
-          }
-        );
+        const newBalance = await recomputeSupplierBalance(supplier._id, req.user._id);
 
         await SupplierLedger.create({
           owner: req.user._id,
@@ -470,11 +606,20 @@ const cancelPurchase = async (req, res) => {
       }
     }
 
-    purchase.status = 'cancelled';
-    purchase.notes = purchase.notes
-      ? `${purchase.notes} | Cancelled: ${reason}`
-      : `Cancelled: ${reason}`;
-    await purchase.save();
+    // ---- Cash session integration: refund cash back INTO drawer ----
+    // Only when the original purchase was a cash purchase AND cash was paid.
+    if (purchase.paymentMethod === 'cash' && purchase.paidAmount > 0) {
+      await recordCashIn({
+        ownerId: req.user._id,
+        amount: purchase.paidAmount,
+        type: 'refund',
+        reference: purchase.invoiceNumber,
+        referenceId: purchase._id,
+        description: `Cancelled purchase ${purchase.invoiceNumber}: ${reason}`,
+        paymentMethod: purchase.paymentMethod,
+        userId: req.user ? req.user._id : null,
+      });
+    }
 
     return res.json({
       message: 'Purchase cancelled successfully',
