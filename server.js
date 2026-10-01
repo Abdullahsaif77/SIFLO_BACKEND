@@ -3,6 +3,8 @@ const express = require('express');
 const helmet = require('helmet');
 const morgan = require('morgan');
 
+require('dotenv').config();
+
 const connectDb = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
 const backupRoutes = require('./routes/backupRoutes');
@@ -61,28 +63,28 @@ app.use('/api', async (req, res, next) => {
 });
 
 // API routes
-app.use('/api/auth', authRoutes);
-app.use('/api/backup', backupRoutes);
-app.use('/api/brands', brandRoutes);
-app.use('/api/business-info', businessInfoRoutes);
-app.use('/api/cash-sessions', cashSessionRoutes);
-app.use('/api/cash-transactions', cashTransactionRoutes);
-app.use('/api/categories', categoryRoutes);
-app.use('/api/customers', customerRoutes);
-app.use('/api/dashboard', dashboardRoutes);
-app.use('/api/expense-categories', expenseCategoryRoutes);
-app.use('/api/expenses', expenseRoutes);
-app.use('/api/inventory', inventoryRoutes);
-app.use('/api/invoices', invoiceRoutes);
-app.use('/api/products', productRoutes);
-app.use('/api/profit', profitRoutes);
-app.use('/api/purchase-returns', purchaseReturnRoutes);
-app.use('/api/purchases', purchaseRoutes);
-app.use('/api/receipts', receiptRoutes);
-app.use('/api/reports', reportRoutes);
-app.use('/api/sale-returns', saleReturnRoutes);
-app.use('/api/sales', salesRoutes);
-app.use('/api/suppliers', supplierRoutes);
+app.use('/api', authRoutes);
+app.use('/api', backupRoutes);
+app.use('/api', brandRoutes);
+app.use('/api', businessInfoRoutes);
+app.use('/api', cashSessionRoutes);
+app.use('/api', cashTransactionRoutes);
+app.use('/api', categoryRoutes);
+app.use('/api', customerRoutes);
+app.use('/api', dashboardRoutes);
+app.use('/api', expenseCategoryRoutes);
+app.use('/api', expenseRoutes);
+app.use('/api', inventoryRoutes);
+app.use('/api', invoiceRoutes);
+app.use('/api', productRoutes);
+app.use('/api', profitRoutes);
+app.use('/api', purchaseReturnRoutes);
+app.use('/api', purchaseRoutes);
+app.use('/api', receiptRoutes);
+app.use('/api', reportRoutes);
+app.use('/api', saleReturnRoutes);
+app.use('/api', salesRoutes);
+app.use('/api', supplierRoutes);
 
 // Handle unknown routes
 app.use((req, res) => {

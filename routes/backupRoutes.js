@@ -1,8 +1,6 @@
-const fs = require('fs');
 const path = require('path');
 
 const express = require('express');
-const router = express.Router();
 const multer = require('multer');
 
 const {
@@ -14,18 +12,21 @@ const {
 } = require('../controllers/backupController');
 const { authMiddleware } = require('../middlewares/authMiddleware');
 
-// Ensure uploads folder exists
-const uploadDir = path.join(__dirname, '..', 'uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
+const router = express.Router();
+
+// Use Vercel's temporary filesystem for uploaded backup files.
+// On Vercel: /tmp
+// Locally: ./uploads
+const uploadDir = process.env.VERCEL ? '/tmp/siflo-uploads' : path.join(__dirname, '..', 'uploads');
 
 // Multer: accept only JSON, max 100MB
 const upload = multer({
   dest: uploadDir,
-  limits: { fileSize: 100 * 1024 * 1024 },
+  limits: {
+    fileSize: 100 * 1024 * 1024,
+  },
   fileFilter: (req, file, cb) => {
-    if (file.mimetype === 'application/json' || file.originalname.endsWith('.json')) {
+    if (file.mimetype === 'application/json' || file.originalname.toLowerCase().endsWith('.json')) {
       cb(null, true);
     } else {
       cb(new Error('Only .json files allowed'));
