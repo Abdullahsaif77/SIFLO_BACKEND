@@ -7,7 +7,8 @@ const cashTransactionSchema = new mongoose.Schema(
       required: true,
       enum: [
         'opening', // start of session
-        'sale', // cash sale
+        'sale',
+        'purchase', // cash sale
         'customer_payment', // customer paid cash
         'supplier_payment', // paid supplier cash
         'expense', // paid expense cash
