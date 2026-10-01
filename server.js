@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 require('dotenv').config();
 
-const PORT = process.env.PORT;
+const PORT = process.env.PORT || 3300;
 const connectDb = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
 const BackupRoutes = require('./routes/backupRoutes');
@@ -30,14 +30,15 @@ const salesRoutes = require('./routes/saleRoutes');
 const supplierRoutes = require('./routes/supplierRoutes');
 
 const app = express();
-connectDb();
 
+// Middleware
 app.use(express.json());
 app.use(helmet());
 app.use(cors());
 app.use(morgan('dev'));
 app.use(express.urlencoded({ extended: true }));
 
+// API Routes
 app.use('/api', authRoutes);
 app.use('/api', ProductsRoutes);
 app.use('/api', categoriesRoutes);
@@ -61,6 +62,26 @@ app.use('/api', ProfitAndLossRoutes);
 app.use('/api', DashboardRoutes);
 app.use('/api', BackupRoutes);
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log('Server is running ', PORT);
+// Basic health check
+app.get('/', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'Siflo Backend API is running',
+  });
 });
+
+// Export Express app for Vercel
+module.exports = app;
+
+if (require.main === module) {
+  connectDb()
+    .then(() => {
+      app.listen(PORT, '0.0.0.0', () => {
+        console.log(`Server running at http://localhost:${PORT}`);
+      });
+    })
+    .catch(error => {
+      console.error('Database connection failed:', error);
+      throw error;
+    });
+}
