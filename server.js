@@ -2,67 +2,42 @@ const cors = require('cors');
 const express = require('express');
 const helmet = require('helmet');
 const morgan = require('morgan');
-require('dotenv').config();
 
-const PORT = process.env.PORT || 3300;
 const connectDb = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
-const BackupRoutes = require('./routes/backupRoutes');
+const backupRoutes = require('./routes/backupRoutes');
 const brandRoutes = require('./routes/brandRoutes');
 const businessInfoRoutes = require('./routes/businessInfoRoutes');
 const cashSessionRoutes = require('./routes/cashSessionRoutes');
-const cashTransactionsRoutes = require('./routes/cashTransactionRoutes');
-const categoriesRoutes = require('./routes/CategoryRoutes');
+const cashTransactionRoutes = require('./routes/cashTransactionRoutes');
+const categoryRoutes = require('./routes/CategoryRoutes');
 const customerRoutes = require('./routes/customerRoutes');
-const DashboardRoutes = require('./routes/dashboardRoutes');
-const ExpenseCategoryRoutes = require('./routes/expenseCategoryRoutes');
-const ExpensesRoutes = require('./routes/expenseRoutes');
+const dashboardRoutes = require('./routes/dashboardRoutes');
+const expenseCategoryRoutes = require('./routes/expenseCategoryRoutes');
+const expenseRoutes = require('./routes/expenseRoutes');
 const inventoryRoutes = require('./routes/inventoryRoutes');
-const InvoiceRoutes = require('./routes/invoiceRoutes');
-const ProductsRoutes = require('./routes/ProductRoutes');
-const ProfitAndLossRoutes = require('./routes/profitRoutes');
+const invoiceRoutes = require('./routes/invoiceRoutes');
+const productRoutes = require('./routes/ProductRoutes');
+const profitRoutes = require('./routes/profitRoutes');
 const purchaseReturnRoutes = require('./routes/purchaseReturnRoutes');
 const purchaseRoutes = require('./routes/purchaseRoutes');
 const receiptRoutes = require('./routes/receiptRoutes');
-const reportsRoutes = require('./routes/reportRoutes');
-const salesReturnsRoutes = require('./routes/saleReturnRoutes');
+const reportRoutes = require('./routes/reportRoutes');
+const saleReturnRoutes = require('./routes/saleReturnRoutes');
 const salesRoutes = require('./routes/saleRoutes');
 const supplierRoutes = require('./routes/supplierRoutes');
 
 const app = express();
+const PORT = process.env.PORT || 3300;
 
 // Middleware
-app.use(express.json());
-app.use(helmet());
 app.use(cors());
+app.use(helmet());
 app.use(morgan('dev'));
+app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// API Routes
-app.use('/api', authRoutes);
-app.use('/api', ProductsRoutes);
-app.use('/api', categoriesRoutes);
-app.use('/api', brandRoutes);
-app.use('/api', inventoryRoutes);
-app.use('/api', customerRoutes);
-app.use('/api', supplierRoutes);
-app.use('/api', purchaseRoutes);
-app.use('/api', purchaseReturnRoutes);
-app.use('/api', salesRoutes);
-app.use('/api', salesReturnsRoutes);
-app.use('/api', ExpensesRoutes);
-app.use('/api', ExpenseCategoryRoutes);
-app.use('/api', cashSessionRoutes);
-app.use('/api', cashTransactionsRoutes);
-app.use('/api', InvoiceRoutes);
-app.use('/api', receiptRoutes);
-app.use('/api', businessInfoRoutes);
-app.use('/api', reportsRoutes);
-app.use('/api', ProfitAndLossRoutes);
-app.use('/api', DashboardRoutes);
-app.use('/api', BackupRoutes);
-
-// Basic health check
+// Health check
 app.get('/', (req, res) => {
   res.status(200).json({
     success: true,
@@ -70,14 +45,75 @@ app.get('/', (req, res) => {
   });
 });
 
-// Export Express app for Vercel
+// Connect to MongoDB before handling API requests
+app.use('/api', async (req, res, next) => {
+  try {
+    await connectDb();
+    next();
+  } catch (error) {
+    console.error('MongoDB connection error:', error.message);
+
+    return res.status(503).json({
+      success: false,
+      message: 'Database connection unavailable',
+    });
+  }
+});
+
+// API routes
+app.use('/api/auth', authRoutes);
+app.use('/api/backup', backupRoutes);
+app.use('/api/brands', brandRoutes);
+app.use('/api/business-info', businessInfoRoutes);
+app.use('/api/cash-sessions', cashSessionRoutes);
+app.use('/api/cash-transactions', cashTransactionRoutes);
+app.use('/api/categories', categoryRoutes);
+app.use('/api/customers', customerRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/expense-categories', expenseCategoryRoutes);
+app.use('/api/expenses', expenseRoutes);
+app.use('/api/inventory', inventoryRoutes);
+app.use('/api/invoices', invoiceRoutes);
+app.use('/api/products', productRoutes);
+app.use('/api/profit', profitRoutes);
+app.use('/api/purchase-returns', purchaseReturnRoutes);
+app.use('/api/purchases', purchaseRoutes);
+app.use('/api/receipts', receiptRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/sale-returns', saleReturnRoutes);
+app.use('/api/sales', salesRoutes);
+app.use('/api/suppliers', supplierRoutes);
+
+// Handle unknown routes
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: `Route not found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+// Global error handler
+app.use((err, req, res, _next) => {
+  console.error('Unhandled application error:', err);
+
+  res.status(err.status || 500).json({
+    success: false,
+    message:
+      process.env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : err.message || 'Internal server error',
+  });
+});
+
+// Export the Express app for Vercel
 module.exports = app;
 
+// Start the server only when running locally
 if (require.main === module) {
   connectDb()
     .then(() => {
       app.listen(PORT, '0.0.0.0', () => {
-        console.log(`Server running at http://localhost:${PORT}`);
+        console.log(`Siflo Backend running at http://localhost:${PORT}`);
       });
     })
     .catch(error => {
