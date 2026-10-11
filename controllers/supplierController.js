@@ -5,6 +5,49 @@ const SupplierLedger = require('../models/SupplierLedger');
 const getNextPaymentNumber = require('../utils/getNextPaymentNumber');
 
 // ================================================================
+// NORMALIZER — one place, one convention, applied everywhere.
+//
+// Convention (matches the mobile app):
+//   • direction: 'debit'  ⇒ this entry INCREASED what we owe the supplier
+//                          (purchases, opening balance > 0, undo-payment)
+//                          → app renders RED +Rs X
+//   • direction: 'credit' ⇒ this entry DECREASED what we owe the supplier
+//                          (payments, returns, opening balance < 0)
+//                          → app renders GREEN −Rs X
+//
+// Raw SupplierLedger stores both `debit` and `credit` fields (double-entry).
+// The net effect on `currentBalance` is: `credit - debit`.
+// A purchase writes credit=grandTotal, debit=paidAmount → net = unpaid amount
+// A payment writes debit=amount, credit=0            → net = -amount
+// An undo-payment writes debit=0, credit=paymentDebit → net = +paymentDebit
+// ================================================================
+function normalizeLedgerEntry(e) {
+  const debit = Number(e.debit || 0);
+  const credit = Number(e.credit || 0);
+  const net = credit - debit; // + means "you owe more", − means "you owe less"
+
+  return {
+    _id: e._id,
+    owner: e.owner,
+    supplier: e.supplier,
+    type: e.type,
+    direction: net >= 0 ? 'debit' : 'credit',
+    amount: Math.abs(net),
+    // Also keep raw fields in case anything downstream still needs them.
+    debit,
+    credit,
+    balanceAfter: e.balanceAfter,
+    reference: e.reference,
+    referenceId: e.referenceId,
+    description: e.description,
+    paymentMethod: e.paymentMethod,
+    performedBy: e.performedBy,
+    transactionDate: e.transactionDate || e.createdAt || null,
+    createdAt: e.createdAt,
+  };
+}
+
+// ================================================================
 // HELPERS — write a cash movement into the currently open session
 // ================================================================
 async function recordCashIn({
@@ -139,6 +182,8 @@ const createSupplier = async (req, res) => {
     });
 
     if (opening !== 0) {
+      // Raw convention: positive opening ⇒ credit side (you owe them),
+      // negative opening ⇒ debit side (they owe you / advance).
       await SupplierLedger.create({
         owner: req.user._id,
         supplier: supplier._id,
@@ -400,7 +445,7 @@ const searchSuppliers = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// PURCHASE HISTORY  (unchanged)
+// PURCHASE HISTORY  — now normalized
 // ─────────────────────────────────────────────
 const getPurchaseHistory = async (req, res) => {
   try {
@@ -413,10 +458,12 @@ const getPurchaseHistory = async (req, res) => {
 
     const query = { owner: req.user._id, supplier: supplierId, type: 'purchase' };
 
-    const [purchases, total] = await Promise.all([
-      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
+    const [raw, total] = await Promise.all([
+      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum).lean(),
       SupplierLedger.countDocuments(query),
     ]);
+
+    const purchases = raw.map(normalizeLedgerEntry);
 
     return res.json({
       message: 'Purchase history fetched',
@@ -433,7 +480,7 @@ const getPurchaseHistory = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// PAYMENTS MADE  (unchanged — read-only)
+// PAYMENTS MADE  — now normalized
 // ─────────────────────────────────────────────
 const getPayments = async (req, res) => {
   try {
@@ -460,24 +507,14 @@ const getPayments = async (req, res) => {
       SupplierLedger.countDocuments(query),
     ]);
 
-    const payments = raw.map(p => ({
-      _id: p._id,
-      supplier: p.supplier,
-      type: p.type,
-      direction: p.debit > 0 ? 'debit' : 'credit',
-      amount: p.debit > 0 ? p.debit : p.credit,
-      debit: p.debit,
-      credit: p.credit,
-      balanceAfter: p.balanceAfter,
-      reference: p.reference,
-      referenceId: p.referenceId,
-      description: p.description,
-      paymentMethod: p.paymentMethod,
-      performedBy: p.performedBy,
-      paymentDate: p.transactionDate,
-      transactionDate: p.transactionDate,
-      createdAt: p.createdAt,
-    }));
+    const payments = raw.map(e => {
+      const normalized = normalizeLedgerEntry(e);
+      return {
+        ...normalized,
+        // Keep the field the frontend already reads for this tab:
+        paymentDate: normalized.transactionDate,
+      };
+    });
 
     const totalAmount = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
@@ -500,7 +537,7 @@ const getPayments = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// RETURNS TO SUPPLIER  (unchanged — read-only)
+// RETURNS TO SUPPLIER  — now normalized
 // ─────────────────────────────────────────────
 const getReturns = async (req, res) => {
   try {
@@ -513,10 +550,12 @@ const getReturns = async (req, res) => {
 
     const query = { owner: req.user._id, supplier: supplierId, type: 'return' };
 
-    const [returns, total] = await Promise.all([
-      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum),
+    const [raw, total] = await Promise.all([
+      SupplierLedger.find(query).sort('-transactionDate').skip(skip).limit(limitNum).lean(),
       SupplierLedger.countDocuments(query),
     ]);
+
+    const returns = raw.map(normalizeLedgerEntry);
 
     return res.json({
       message: 'Returns fetched',
@@ -564,7 +603,7 @@ const getOutstandingBalance = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER STATEMENT  (unchanged)
+// SUPPLIER STATEMENT  — normalized entries
 // ─────────────────────────────────────────────
 const getStatement = async (req, res) => {
   try {
@@ -587,9 +626,12 @@ const getStatement = async (req, res) => {
       if (to) query.transactionDate.$lte = new Date(to);
     }
 
-    const entries = await SupplierLedger.find(query)
+    const raw = await SupplierLedger.find(query)
       .sort({ transactionDate: 1 })
-      .populate('performedBy', 'username email');
+      .populate('performedBy', 'username email')
+      .lean();
+
+    const entries = raw.map(normalizeLedgerEntry);
 
     const totalDebit = entries.reduce((sum, e) => sum + e.debit, 0);
     const totalCredit = entries.reduce((sum, e) => sum + e.credit, 0);
@@ -619,7 +661,7 @@ const getStatement = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER LEDGER  (unchanged)
+// SUPPLIER LEDGER  — normalized entries
 // ─────────────────────────────────────────────
 const getLedger = async (req, res) => {
   try {
@@ -633,14 +675,17 @@ const getLedger = async (req, res) => {
     const limitNum = Math.max(1, Number(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    const [entries, total] = await Promise.all([
+    const [raw, total] = await Promise.all([
       SupplierLedger.find(query)
         .sort('-transactionDate')
         .skip(skip)
         .limit(limitNum)
-        .populate('performedBy', 'username email'),
+        .populate('performedBy', 'username email')
+        .lean(),
       SupplierLedger.countDocuments(query),
     ]);
+
+    const entries = raw.map(normalizeLedgerEntry);
 
     return res.json({
       message: 'Supplier ledger fetched',
@@ -762,7 +807,7 @@ const supplierPayments = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER PAYMENT HISTORY  (unchanged — read-only)
+// SUPPLIER PAYMENT HISTORY  — normalized entries
 // ─────────────────────────────────────────────
 const getSupplierPaymentHistory = async (req, res) => {
   try {
@@ -797,24 +842,13 @@ const getSupplierPaymentHistory = async (req, res) => {
       SupplierLedger.countDocuments(query),
     ]);
 
-    const payments = raw.map(p => ({
-      _id: p._id,
-      supplier: p.supplier,
-      type: p.type,
-      direction: p.debit > 0 ? 'debit' : 'credit',
-      amount: p.debit > 0 ? p.debit : p.credit,
-      debit: p.debit,
-      credit: p.credit,
-      balanceAfter: p.balanceAfter,
-      reference: p.reference,
-      referenceId: p.referenceId,
-      description: p.description,
-      paymentMethod: p.paymentMethod,
-      performedBy: p.performedBy,
-      paymentDate: p.transactionDate,
-      transactionDate: p.transactionDate,
-      createdAt: p.createdAt,
-    }));
+    const payments = raw.map(e => {
+      const normalized = normalizeLedgerEntry(e);
+      return {
+        ...normalized,
+        paymentDate: normalized.transactionDate,
+      };
+    });
 
     const totalAmount = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
@@ -913,7 +947,7 @@ const undoSupplierPayment = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────
-// SUPPLIER LEDGER SUMMARY  (unchanged)
+// SUPPLIER LEDGER SUMMARY  (unchanged — aggregate math)
 // ─────────────────────────────────────────────
 const getSupplierLedgerSummary = async (req, res) => {
   try {
@@ -982,6 +1016,8 @@ const getSupplierLedgerSummary = async (req, res) => {
       name: supplier.name,
       openingBalance: supplier.openingBalance,
       currentBalance: supplier.currentBalance,
+      // Alias so the mobile hero card's "Closing" tile renders correctly.
+      closingBalance: supplier.currentBalance,
       ...summary,
     });
   } catch (error) {
@@ -1018,7 +1054,7 @@ const getSupplierBalanceHistory = async (req, res) => {
     const entries = await SupplierLedger.find(query).sort({ transactionDate: 1 });
 
     const points = entries.map(e => ({
-      date: e.transactionDate,
+      date: e.transactionDate || e.createdAt || null,
       type: e.type,
       debit: e.debit,
       credit: e.credit,

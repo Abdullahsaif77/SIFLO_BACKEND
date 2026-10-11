@@ -2,6 +2,32 @@ const Expense = require('../models/Expense');
 const Product = require('../models/products');
 const Purchase = require('../models/Purchase');
 const Sale = require('../models/Sale');
+const SaleReturn = require('../models/SaleReturn'); // ✅ ADD
+
+// ================================================================
+// ✅ FIX: parse "YYYY-MM-DD" as LOCAL start/end of day
+// ================================================================
+function parseLocalStart(value) {
+  if (!value) return null;
+  const str = String(value).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (m) {
+    const [, y, mo, d] = m;
+    return new Date(Number(y), Number(mo) - 1, Number(d), 0, 0, 0, 0);
+  }
+  return new Date(str);
+}
+
+function parseLocalEnd(value) {
+  if (!value) return null;
+  const str = String(value).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (m) {
+    const [, y, mo, d] = m;
+    return new Date(Number(y), Number(mo) - 1, Number(d), 23, 59, 59, 999);
+  }
+  return new Date(str);
+}
 
 function getRange(period, dateStr) {
   const date = dateStr ? new Date(dateStr) : new Date();
@@ -13,7 +39,6 @@ function getRange(period, dateStr) {
     end.setHours(23, 59, 59, 999);
     return { start, end };
   }
-
   if (period === 'week') {
     const start = new Date(date);
     const day = start.getDay();
@@ -24,45 +49,47 @@ function getRange(period, dateStr) {
     end.setHours(23, 59, 59, 999);
     return { start, end };
   }
-
   if (period === 'month') {
     const start = new Date(date.getFullYear(), date.getMonth(), 1);
     const end = new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
     return { start, end };
   }
-
   if (period === 'year') {
     const start = new Date(date.getFullYear(), 0, 1);
     const end = new Date(date.getFullYear(), 11, 31, 23, 59, 59, 999);
     return { start, end };
   }
-
   return { start: null, end: null };
 }
 
+// ✅ FIX: use local-day parsers instead of `new Date(str)` (which is UTC)
 function buildDateMatch(from, to, field = 'createdAt') {
   const match = {};
   if (from || to) {
     match[field] = {};
-    if (from) match[field].$gte = new Date(from);
-    if (to) match[field].$lte = new Date(to);
+    if (from) match[field].$gte = parseLocalStart(from);
+    if (to) match[field].$lte = parseLocalEnd(to);
   }
   return match;
 }
 
+// ================================================================
+// ✅ FIX: computePL — subtracts SaleReturn from revenue and COGS
+// ================================================================
 async function computePL({ from, to, owner }) {
   const saleMatch = { owner, status: 'completed', ...buildDateMatch(from, to, 'createdAt') };
+  const returnMatch = { owner, status: 'completed', ...buildDateMatch(from, to, 'createdAt') };
   const purchaseMatch = { owner, status: 'completed', ...buildDateMatch(from, to, 'createdAt') };
   const expenseMatch = { owner, status: 'active', ...buildDateMatch(from, to, 'expenseDate') };
 
-  const [salesAgg, purchaseAgg, expenseAgg] = await Promise.all([
+  const [salesAgg, returnsAgg, purchaseAgg, expenseAgg] = await Promise.all([
     Sale.aggregate([
       { $match: saleMatch },
       {
         $group: {
           _id: null,
-          revenue: { $sum: '$grandTotal' },
-          totalCost: { $sum: '$totalCost' },
+          grossRevenue: { $sum: '$grandTotal' },
+          grossCost: { $sum: '$totalCost' },
           totalProfit: { $sum: '$totalProfit' },
           totalDiscount: { $sum: '$discount' },
           totalTax: { $sum: '$tax' },
@@ -70,66 +97,74 @@ async function computePL({ from, to, owner }) {
         },
       },
     ]),
-    Purchase.aggregate([
-      { $match: purchaseMatch },
+    SaleReturn.aggregate([
+      { $match: returnMatch },
+      { $unwind: '$items' },
       {
         $group: {
           _id: null,
-          purchases: { $sum: '$grandTotal' },
-          purchaseCount: { $sum: 1 },
+          returnedRevenue: { $sum: '$items.subtotal' },
+          returnedCost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
+          returnCount: { $sum: 1 },
         },
       },
+    ]),
+    Purchase.aggregate([
+      { $match: purchaseMatch },
+      { $group: { _id: null, purchases: { $sum: '$grandTotal' }, purchaseCount: { $sum: 1 } } },
     ]),
     Expense.aggregate([
       { $match: expenseMatch },
-      {
-        $group: {
-          _id: null,
-          expenses: { $sum: '$amount' },
-          expenseCount: { $sum: 1 },
-        },
-      },
+      { $group: { _id: null, expenses: { $sum: '$amount' }, expenseCount: { $sum: 1 } } },
     ]),
   ]);
 
-  const revenue = salesAgg[0]?.revenue || 0;
-  const totalCost = salesAgg[0]?.totalCost || 0;
-  const totalProfit = salesAgg[0]?.totalProfit || 0;
+  const s = salesAgg[0] || {};
+  const r = returnsAgg[0] || {};
+
+  const grossRevenue = s.grossRevenue || 0;
+  const returnedRevenue = r.returnedRevenue || 0;
+  const revenue = grossRevenue - returnedRevenue;
+
+  const grossCost = s.grossCost || 0;
+  const returnedCost = r.returnedCost || 0;
+  const cogs = grossCost - returnedCost;
+
   const purchases = purchaseAgg[0]?.purchases || 0;
   const expenses = expenseAgg[0]?.expenses || 0;
 
-  const grossProfit = revenue - totalCost;
+  const grossProfit = revenue - cogs;
   const netProfit = grossProfit - expenses;
 
   return {
     revenue,
-    cogs: totalCost,
+    cogs,
     grossProfit,
     grossMargin: revenue > 0 ? Number(((grossProfit / revenue) * 100).toFixed(2)) : 0,
     expenses,
     netProfit,
     netMargin: revenue > 0 ? Number(((netProfit / revenue) * 100).toFixed(2)) : 0,
     purchases,
-    discount: salesAgg[0]?.totalDiscount || 0,
-    tax: salesAgg[0]?.totalTax || 0,
-    salesCount: salesAgg[0]?.salesCount || 0,
+    discount: s.totalDiscount || 0,
+    tax: s.totalTax || 0,
+    salesCount: s.salesCount || 0,
+    returnCount: r.returnCount || 0,
     purchaseCount: purchaseAgg[0]?.purchaseCount || 0,
     expenseCount: expenseAgg[0]?.expenseCount || 0,
   };
 }
 
-// ✅ FIXED: walks every day in the range so days with expenses
-//           but no sales still show up in the chart.
+// ================================================================
+// DAILY
+// ================================================================
 const getDailyProfit = async (req, res) => {
   try {
     const { from, to } = req.query;
     let start, end;
 
     if (from && to) {
-      start = new Date(from);
-      start.setHours(0, 0, 0, 0);
-      end = new Date(to);
-      end.setHours(23, 59, 59, 999);
+      start = parseLocalStart(from); // ✅ FIX
+      end = parseLocalEnd(to); // ✅ FIX
     } else {
       end = new Date();
       end.setHours(23, 59, 59, 999);
@@ -138,8 +173,7 @@ const getDailyProfit = async (req, res) => {
       start.setHours(0, 0, 0, 0);
     }
 
-    // Fetch sales and expenses in parallel
-    const [salesAgg, expenseAgg] = await Promise.all([
+    const [salesAgg, returnsAgg, expenseAgg] = await Promise.all([
       Sale.aggregate([
         {
           $match: {
@@ -159,6 +193,27 @@ const getDailyProfit = async (req, res) => {
             cogs: { $sum: '$totalCost' },
             grossProfit: { $sum: '$totalProfit' },
             count: { $sum: 1 },
+          },
+        },
+      ]),
+      SaleReturn.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: start, $lte: end },
+            status: 'completed',
+          },
+        },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: {
+              year: { $year: '$createdAt' },
+              month: { $month: '$createdAt' },
+              day: { $dayOfMonth: '$createdAt' },
+            },
+            returnedRevenue: { $sum: '$items.subtotal' },
+            returnedCost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
           },
         },
       ]),
@@ -183,24 +238,17 @@ const getDailyProfit = async (req, res) => {
       ]),
     ]);
 
-    // Build lookup maps keyed by Y-M-D
     const salesMap = {};
-    for (const r of salesAgg) {
-      const key = `${r._id.year}-${r._id.month}-${r._id.day}`;
-      salesMap[key] = r;
-    }
-
+    for (const r of salesAgg) salesMap[`${r._id.year}-${r._id.month}-${r._id.day}`] = r;
+    const returnMap = {};
+    for (const r of returnsAgg) returnMap[`${r._id.year}-${r._id.month}-${r._id.day}`] = r;
     const expenseMap = {};
-    for (const e of expenseAgg) {
-      const key = `${e._id.year}-${e._id.month}-${e._id.day}`;
-      expenseMap[key] = e.expenses;
-    }
+    for (const e of expenseAgg)
+      expenseMap[`${e._id.year}-${e._id.month}-${e._id.day}`] = e.expenses;
 
-    // ✅ Walk every day in [start, end] so no day is missing
     const data = [];
     const cursor = new Date(start);
     cursor.setHours(0, 0, 0, 0);
-
     const endDay = new Date(end);
     endDay.setHours(0, 0, 0, 0);
 
@@ -211,10 +259,17 @@ const getDailyProfit = async (req, res) => {
       const key = `${y}-${m}-${d}`;
 
       const s = salesMap[key];
-      const revenue = s?.revenue || 0;
-      const cogs = s?.cogs || 0;
-      const grossProfit = s?.grossProfit || 0;
-      const count = s?.count || 0;
+      const r = returnMap[key];
+
+      const grossRevenue = s?.revenue || 0;
+      const returnedRevenue = r?.returnedRevenue || 0;
+      const revenue = grossRevenue - returnedRevenue;
+
+      const grossCogs = s?.cogs || 0;
+      const returnedCost = r?.returnedCost || 0;
+      const cogs = grossCogs - returnedCost;
+
+      const grossProfit = revenue - cogs;
       const expenses = expenseMap[key] || 0;
       const netProfit = grossProfit - expenses;
 
@@ -225,7 +280,7 @@ const getDailyProfit = async (req, res) => {
         grossProfit,
         expenses,
         netProfit,
-        count,
+        count: s?.count || 0,
       });
 
       cursor.setDate(cursor.getDate() + 1);
@@ -237,69 +292,95 @@ const getDailyProfit = async (req, res) => {
   }
 };
 
+// ================================================================
+// MONTHLY
+// ================================================================
 const getMonthlyProfit = async (req, res) => {
   try {
     const year = Number(req.query.year) || new Date().getFullYear();
     const start = new Date(year, 0, 1);
     const end = new Date(year, 11, 31, 23, 59, 59, 999);
 
-    const sales = await Sale.aggregate([
-      {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
-      },
-      {
-        $group: {
-          _id: { month: { $month: '$createdAt' } },
-          revenue: { $sum: '$grandTotal' },
-          cogs: { $sum: '$totalCost' },
-          grossProfit: { $sum: '$totalProfit' },
-          count: { $sum: 1 },
+    const [sales, returns, expenses] = await Promise.all([
+      Sale.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: start, $lte: end },
+            status: 'completed',
+          },
         },
-      },
-      { $sort: { '_id.month': 1 } },
+        {
+          $group: {
+            _id: { month: { $month: '$createdAt' } },
+            revenue: { $sum: '$grandTotal' },
+            cogs: { $sum: '$totalCost' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      SaleReturn.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: start, $lte: end },
+            status: 'completed',
+          },
+        },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: { month: { $month: '$createdAt' } },
+            returnedRevenue: { $sum: '$items.subtotal' },
+            returnedCost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
+          },
+        },
+      ]),
+      Expense.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            expenseDate: { $gte: start, $lte: end },
+            status: 'active',
+          },
+        },
+        { $group: { _id: { month: { $month: '$expenseDate' } }, expenses: { $sum: '$amount' } } },
+      ]),
     ]);
 
-    const expenses = await Expense.aggregate([
-      {
-        $match: {
-          owner: req.user._id,
-          expenseDate: { $gte: start, $lte: end },
-          status: 'active',
-        },
-      },
-      {
-        $group: {
-          _id: { month: { $month: '$expenseDate' } },
-          expenses: { $sum: '$amount' },
-        },
-      },
-    ]);
-
+    const salesMap = {};
+    for (const r of sales) salesMap[r._id.month] = r;
+    const returnMap = {};
+    for (const r of returns) returnMap[r._id.month] = r;
     const expenseMap = {};
     for (const e of expenses) expenseMap[e._id.month] = e.expenses;
 
-    const months = Array.from({ length: 12 }, (_, i) => ({
-      month: i + 1,
-      revenue: 0,
-      cogs: 0,
-      grossProfit: 0,
-      expenses: 0,
-      netProfit: 0,
-      count: 0,
-    }));
+    const months = Array.from({ length: 12 }, (_, i) => {
+      const m = i + 1;
+      const s = salesMap[m] || {};
+      const r = returnMap[m] || {};
 
-    for (const row of sales) {
-      const idx = row._id.month - 1;
-      months[idx].revenue = row.revenue;
-      months[idx].cogs = row.cogs;
-      months[idx].grossProfit = row.grossProfit;
-      months[idx].count = row.count;
-    }
+      const grossRevenue = s.revenue || 0;
+      const returnedRevenue = r.returnedRevenue || 0;
+      const revenue = grossRevenue - returnedRevenue;
 
-    for (let i = 0; i < 12; i++) {
-      months[i].expenses = expenseMap[i + 1] || 0;
-      months[i].netProfit = months[i].grossProfit - months[i].expenses;
-    }
+      const grossCogs = s.cogs || 0;
+      const returnedCost = r.returnedCost || 0;
+      const cogs = grossCogs - returnedCost;
+
+      const grossProfit = revenue - cogs;
+      const exp = expenseMap[m] || 0;
+
+      return {
+        month: m,
+        revenue,
+        cogs,
+        grossProfit,
+        expenses: exp,
+        netProfit: grossProfit - exp,
+        count: s.count || 0,
+      };
+    });
 
     return res.json({ year, months });
   } catch (error) {
@@ -307,44 +388,70 @@ const getMonthlyProfit = async (req, res) => {
   }
 };
 
+// ================================================================
+// YEARLY
+// ================================================================
 const getYearlyProfit = async (req, res) => {
   try {
-    const sales = await Sale.aggregate([
-      { $match: { owner: req.user._id, status: 'completed' } },
-      {
-        $group: {
-          _id: { year: { $year: '$createdAt' } },
-          revenue: { $sum: '$grandTotal' },
-          cogs: { $sum: '$totalCost' },
-          grossProfit: { $sum: '$totalProfit' },
-          count: { $sum: 1 },
+    const [sales, returns, expenses] = await Promise.all([
+      Sale.aggregate([
+        { $match: { owner: req.user._id, status: 'completed' } },
+        {
+          $group: {
+            _id: { year: { $year: '$createdAt' } },
+            revenue: { $sum: '$grandTotal' },
+            cogs: { $sum: '$totalCost' },
+            count: { $sum: 1 },
+          },
         },
-      },
-      { $sort: { '_id.year': 1 } },
+      ]),
+      SaleReturn.aggregate([
+        { $match: { owner: req.user._id, status: 'completed' } },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: { year: { $year: '$createdAt' } },
+            returnedRevenue: { $sum: '$items.subtotal' },
+            returnedCost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
+          },
+        },
+      ]),
+      Expense.aggregate([
+        { $match: { owner: req.user._id, status: 'active' } },
+        { $group: { _id: { year: { $year: '$expenseDate' } }, expenses: { $sum: '$amount' } } },
+      ]),
     ]);
 
-    const expenses = await Expense.aggregate([
-      { $match: { owner: req.user._id, status: 'active' } },
-      {
-        $group: {
-          _id: { year: { $year: '$expenseDate' } },
-          expenses: { $sum: '$amount' },
-        },
-      },
-    ]);
-
+    const returnMap = {};
+    for (const r of returns) returnMap[r._id.year] = r;
     const expenseMap = {};
     for (const e of expenses) expenseMap[e._id.year] = e.expenses;
 
-    const data = sales.map(row => ({
-      year: row._id.year,
-      revenue: row.revenue,
-      cogs: row.cogs,
-      grossProfit: row.grossProfit,
-      expenses: expenseMap[row._id.year] || 0,
-      netProfit: row.grossProfit - (expenseMap[row._id.year] || 0),
-      count: row.count,
-    }));
+    const data = sales.map(s => {
+      const y = s._id.year;
+      const r = returnMap[y] || {};
+
+      const grossRevenue = s.revenue;
+      const returnedRevenue = r.returnedRevenue || 0;
+      const revenue = grossRevenue - returnedRevenue;
+
+      const grossCogs = s.cogs;
+      const returnedCost = r.returnedCost || 0;
+      const cogs = grossCogs - returnedCost;
+
+      const grossProfit = revenue - cogs;
+      const exp = expenseMap[y] || 0;
+
+      return {
+        year: y,
+        revenue,
+        cogs,
+        grossProfit,
+        expenses: exp,
+        netProfit: grossProfit - exp,
+        count: s.count,
+      };
+    });
 
     return res.json({ years: data.length, data });
   } catch (error) {
@@ -352,6 +459,9 @@ const getYearlyProfit = async (req, res) => {
   }
 };
 
+// ================================================================
+// PRODUCT-WISE
+// ================================================================
 const getProductWiseProfit = async (req, res) => {
   try {
     const { from, to, limit = 20 } = req.query;
@@ -359,8 +469,8 @@ const getProductWiseProfit = async (req, res) => {
     const match = { owner: req.user._id, status: 'completed' };
     if (from || to) {
       match.createdAt = {};
-      if (from) match.createdAt.$gte = new Date(from);
-      if (to) match.createdAt.$lte = new Date(to);
+      if (from) match.createdAt.$gte = parseLocalStart(from); // ✅ FIX
+      if (to) match.createdAt.$lte = parseLocalEnd(to); // ✅ FIX
     }
 
     const data = await Sale.aggregate([
@@ -373,12 +483,45 @@ const getProductWiseProfit = async (req, res) => {
           sku: { $first: '$items.sku' },
           quantitySold: { $sum: '$items.quantity' },
           revenue: { $sum: '$items.subtotal' },
-          cost: {
-            $sum: { $multiply: ['$items.costPrice', '$items.quantity'] },
-          },
+          cost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
           profit: { $sum: '$items.profit' },
         },
       },
+      {
+        $lookup: {
+          from: 'salereturns',
+          let: { pid: '$_id' },
+          pipeline: [
+            { $match: { owner: req.user._id, status: 'completed' } },
+            { $unwind: '$items' },
+            { $match: { $expr: { $eq: ['$items.product', '$$pid'] } } },
+            {
+              $group: {
+                _id: null,
+                returnedQty: { $sum: '$items.quantity' },
+                returnedRevenue: { $sum: '$items.subtotal' },
+                returnedCost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
+              },
+            },
+          ],
+          as: 'returns',
+        },
+      },
+      {
+        $addFields: {
+          returnedQty: { $ifNull: [{ $arrayElemAt: ['$returns.returnedQty', 0] }, 0] },
+          returnedRevenue: { $ifNull: [{ $arrayElemAt: ['$returns.returnedRevenue', 0] }, 0] },
+          returnedCost: { $ifNull: [{ $arrayElemAt: ['$returns.returnedCost', 0] }, 0] },
+        },
+      },
+      {
+        $addFields: {
+          netQty: { $subtract: ['$quantitySold', '$returnedQty'] },
+          revenue: { $subtract: ['$revenue', '$returnedRevenue'] },
+          netCost: { $subtract: ['$cost', '$returnedCost'] },
+        },
+      },
+      { $addFields: { profit: { $subtract: ['$revenue', '$netCost'] } } },
       {
         $addFields: {
           margin: {
@@ -400,13 +543,15 @@ const getProductWiseProfit = async (req, res) => {
   }
 };
 
+// ================================================================
+// SALES VS PROFIT
+// ================================================================
 const getSalesVsProfit = async (req, res) => {
   try {
     const period = req.query.period || 'month';
     const year = Number(req.query.year) || new Date().getFullYear();
 
-    let groupField;
-    let sortField;
+    let groupField, sortField;
 
     if (period === 'month') {
       groupField = { month: { $month: '$createdAt' } };
@@ -431,18 +576,49 @@ const getSalesVsProfit = async (req, res) => {
       };
     }
 
-    const data = await Sale.aggregate([
-      { $match: match },
-      {
-        $group: {
-          _id: groupField,
-          revenue: { $sum: '$grandTotal' },
-          profit: { $sum: '$totalProfit' },
-          count: { $sum: 1 },
+    const [sales, returns] = await Promise.all([
+      Sale.aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: groupField,
+            revenue: { $sum: '$grandTotal' },
+            cogs: { $sum: '$totalCost' },
+            count: { $sum: 1 },
+          },
         },
-      },
-      { $sort: sortField },
+        { $sort: sortField },
+      ]),
+      SaleReturn.aggregate([
+        { $match: match },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: groupField,
+            returnedRevenue: { $sum: '$items.subtotal' },
+            returnedCost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
+          },
+        },
+      ]),
     ]);
+
+    const key = id =>
+      period === 'year'
+        ? `${id.year}`
+        : period === 'month'
+        ? `${id.month}`
+        : `${id.year}-${id.month}-${id.day}`;
+
+    const retMap = {};
+    for (const r of returns) retMap[key(r._id)] = r;
+
+    const data = sales.map(s => {
+      const r = retMap[key(s._id)] || {};
+      const revenue = (s.revenue || 0) - (r.returnedRevenue || 0);
+      const cogs = (s.cogs || 0) - (r.returnedCost || 0);
+      const profit = revenue - cogs;
+      return { _id: s._id, revenue, profit, count: s.count };
+    });
 
     return res.json({ period, year, points: data.length, data });
   } catch (error) {
@@ -450,56 +626,83 @@ const getSalesVsProfit = async (req, res) => {
   }
 };
 
+// ================================================================
+// EXPENSES VS PROFIT
+// ================================================================
 const getExpensesVsProfit = async (req, res) => {
   try {
-    const period = req.query.period || 'month';
     const year = Number(req.query.year) || new Date().getFullYear();
-
     const start = new Date(year, 0, 1);
     const end = new Date(year, 11, 31, 23, 59, 59, 999);
 
-    const sales = await Sale.aggregate([
-      {
-        $match: { owner: req.user._id, createdAt: { $gte: start, $lte: end }, status: 'completed' },
-      },
-      {
-        $group: {
-          _id: { month: { $month: '$createdAt' } },
-          grossProfit: { $sum: '$totalProfit' },
+    const [sales, returns, expenses] = await Promise.all([
+      Sale.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: start, $lte: end },
+            status: 'completed',
+          },
         },
-      },
+        {
+          $group: {
+            _id: { month: { $month: '$createdAt' } },
+            revenue: { $sum: '$grandTotal' },
+            cogs: { $sum: '$totalCost' },
+          },
+        },
+      ]),
+      SaleReturn.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            createdAt: { $gte: start, $lte: end },
+            status: 'completed',
+          },
+        },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: { month: { $month: '$createdAt' } },
+            returnedRevenue: { $sum: '$items.subtotal' },
+            returnedCost: { $sum: { $multiply: ['$items.costPrice', '$items.quantity'] } },
+          },
+        },
+      ]),
+      Expense.aggregate([
+        {
+          $match: {
+            owner: req.user._id,
+            expenseDate: { $gte: start, $lte: end },
+            status: 'active',
+          },
+        },
+        { $group: { _id: { month: { $month: '$expenseDate' } }, expenses: { $sum: '$amount' } } },
+      ]),
     ]);
 
-    const expenses = await Expense.aggregate([
-      {
-        $match: {
-          owner: req.user._id,
-          expenseDate: { $gte: start, $lte: end },
-          status: 'active',
-        },
-      },
-      {
-        $group: {
-          _id: { month: { $month: '$expenseDate' } },
-          expenses: { $sum: '$amount' },
-        },
-      },
-    ]);
-
-    const grossMap = {};
-    for (const s of sales) grossMap[s._id.month] = s.grossProfit;
-
+    const salesMap = {};
+    for (const s of sales) salesMap[s._id.month] = s;
+    const returnMap = {};
+    for (const r of returns) returnMap[r._id.month] = r;
     const expMap = {};
     for (const e of expenses) expMap[e._id.month] = e.expenses;
 
     const months = Array.from({ length: 12 }, (_, i) => {
-      const gross = grossMap[i + 1] || 0;
-      const exp = expMap[i + 1] || 0;
+      const m = i + 1;
+      const s = salesMap[m] || {};
+      const r = returnMap[m] || {};
+
+      const revenue = (s.revenue || 0) - (r.returnedRevenue || 0);
+      const cogs = (s.cogs || 0) - (r.returnedCost || 0);
+      const grossProfit = revenue - cogs;
+      const exp = expMap[m] || 0;
+
       return {
-        month: i + 1,
-        grossProfit: gross,
+        month: m,
+        grossProfit,
         expenses: exp,
-        netProfit: gross - exp,
+        netProfit: grossProfit - exp,
       };
     });
 
@@ -509,16 +712,14 @@ const getExpensesVsProfit = async (req, res) => {
   }
 };
 
+// ================================================================
+// SUMMARY
+// ================================================================
 const getProfitSummary = async (req, res) => {
   try {
     const { from, to } = req.query;
     const summary = await computePL({ from, to, owner: req.user._id });
-
-    return res.json({
-      from: from || null,
-      to: to || null,
-      ...summary,
-    });
+    return res.json({ from: from || null, to: to || null, ...summary });
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }

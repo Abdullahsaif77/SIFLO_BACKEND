@@ -19,6 +19,13 @@ const returnItemSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    // ✅ FIX: snapshot cost price from original sale item so COGS can be reduced on return
+    costPrice: {
+      type: Number,
+      required: [true, 'Cost price is required'],
+      min: [0, 'Cost price cannot be negative'],
+      default: 0,
+    },
     subtotal: {
       type: Number,
       required: true,

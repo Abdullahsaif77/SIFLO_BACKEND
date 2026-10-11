@@ -6,7 +6,7 @@ const Expense = require('../models/Expense');
 const ExpenseCategory = require('../models/ExpenseCategory');
 const getNextExpenseNumber = require('../utils/getNextExpenseNumber');
 
-// 🔧 FIX: helper to safely cast IDs, avoiding aggregate $match failures
+// 🔧 Safe ObjectId cast for aggregate $match
 const toObjectId = id => {
   if (!id) return null;
   if (id instanceof mongoose.Types.ObjectId) return id;
@@ -17,7 +17,7 @@ const toObjectId = id => {
   }
 };
 
-// 🔧 FIX: parse date-only strings as LOCAL time (fixes your 5-hour issue)
+// 🔧 Parse date-only strings as LOCAL time
 const parseLocalDate = value => {
   if (!value) return null;
   if (value instanceof Date) return value;
@@ -31,7 +31,7 @@ const parseLocalDate = value => {
   return new Date(str);
 };
 
-// 🔧 FIX: for `to` filter, include the entire local day
+// 🔧 For `to` filter, include the entire local day
 const parseLocalDateEnd = value => {
   if (!value) return null;
   const str = String(value).trim();
@@ -207,7 +207,7 @@ const createExpense = async (req, res) => {
 };
 
 // ================================================================
-// GET EXPENSES (unchanged)
+// GET EXPENSES
 // ================================================================
 const getExpenses = async (req, res) => {
   try {
@@ -376,12 +376,8 @@ const searchExpenses = async (req, res) => {
 // ================================================================
 // UPDATE EXPENSE
 // ================================================================
-// Note: we don't touch the cash drawer here.
-// Reasons:
-//  - If the amount changed, we'd have to undo the old cash-out and write a new one.
-//  - If the payment method changed from cash → bank, we'd need to refund cash.
-//  - The safe, auditable pattern is: cancel the old expense, create a new one.
-// If you *do* want inline edits to adjust the drawer, tell me and I'll wire it.
+// Note: we don't touch the cash drawer here. If you want inline
+// cash edits, cancel the old expense and create a new one instead.
 const updateExpense = async (req, res) => {
   try {
     const { category, amount, paymentMethod, expenseDate, reference, description, notes } =
@@ -436,8 +432,6 @@ const updateExpense = async (req, res) => {
 // ================================================================
 // DELETE EXPENSE
 // ================================================================
-// If the deleted expense was a cash expense AND it was still active,
-// refund the cash back into the drawer.
 const deleteExpense = async (req, res) => {
   try {
     const expense = await Expense.findOneAndDelete({
@@ -449,7 +443,6 @@ const deleteExpense = async (req, res) => {
       return res.status(404).json({ message: 'Expense not found' });
     }
 
-    // Only refund cash if the expense was a cash one and wasn't already cancelled
     if (expense.paymentMethod === 'cash' && expense.status !== 'cancelled') {
       await recordCashIn({
         ownerId: req.user._id,
@@ -478,10 +471,8 @@ const deleteExpense = async (req, res) => {
 // ================================================================
 // CANCEL EXPENSE
 // ================================================================
-// Cancelling a cash expense returns the money to the drawer.
 const cancelExpense = async (req, res) => {
   try {
-    // Fetch first so we know if it was cash, and check it isn't already cancelled
     const existing = await Expense.findOne({
       _id: req.params.id,
       owner: req.user._id,
@@ -498,7 +489,6 @@ const cancelExpense = async (req, res) => {
     existing.status = 'cancelled';
     await existing.save();
 
-    // Refund cash if it was a cash expense
     if (existing.paymentMethod === 'cash') {
       await recordCashIn({
         ownerId: req.user._id,
@@ -525,7 +515,7 @@ const cancelExpense = async (req, res) => {
 };
 
 // ================================================================
-// EXPENSE STATS (unchanged)
+// EXPENSE STATS
 // ================================================================
 const getExpenseStats = async (req, res) => {
   try {

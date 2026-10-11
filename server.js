@@ -61,6 +61,21 @@ app.use('/api', async (req, res, next) => {
     });
   }
 });
+app.get('/api/now', (req, res) => {
+  const now = new Date();
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  res.json({
+    processTZ: process.env.TZ || null,
+    offsetMin: now.getTimezoneOffset(),
+    nowLocal: now.toString(),
+    nowIso: now.toISOString(),
+    todayStart: start.toISOString(),
+    todayEnd: end.toISOString(),
+  });
+});
 
 // API routes
 app.use('/api', authRoutes);

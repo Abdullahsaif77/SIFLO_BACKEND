@@ -3,11 +3,15 @@ const CashTransaction = require('../models/CashTransaction');
 const Customer = require('../models/Customer');
 const CustomerLedger = require('../models/CustomerLedger');
 const Inventory = require('../models/Inventory');
+const Product = require('../models/products');
 const Sale = require('../models/Sale');
 const SaleReturn = require('../models/SaleReturn');
 const StockMovement = require('../models/StockMovement');
 const getNextReturnNumber = require('../utils/getNextReturnNumber');
 
+// ================================================================
+// HELPER — write a cash transaction into the open session (if any)
+// ================================================================
 async function logCashTransaction({
   owner,
   type,
@@ -18,6 +22,8 @@ async function logCashTransaction({
   description,
   performedBy,
 }) {
+  if (!amount || amount <= 0) return null;
+
   const openSession = await CashSession.findOne({ owner, status: 'open' });
   if (!openSession) return null;
 
@@ -52,6 +58,9 @@ async function logCashTransaction({
   return tx;
 }
 
+// ================================================================
+// CREATE SALE RETURN
+// ================================================================
 const createReturn = async (req, res) => {
   try {
     const {
@@ -83,6 +92,7 @@ const createReturn = async (req, res) => {
       return res.status(400).json({ message: 'Cannot return items from a cancelled sale' });
     }
 
+    // ---- Calculate already-returned quantities ----
     const priorReturns = await SaleReturn.find({
       owner: req.user._id,
       sale: saleId,
@@ -97,6 +107,7 @@ const createReturn = async (req, res) => {
       }
     }
 
+    // ---- Build return items, snapshotting costPrice from sale items ----
     const preparedItems = [];
 
     for (const item of items) {
@@ -112,7 +123,9 @@ const createReturn = async (req, res) => {
       const availableToReturn = saleItem.quantity - returned;
 
       if (item.quantity <= 0) {
-        return res.status(400).json({ message: `Invalid return quantity for ${saleItem.name}` });
+        return res.status(400).json({
+          message: `Invalid return quantity for ${saleItem.name}`,
+        });
       }
 
       if (item.quantity > availableToReturn) {
@@ -121,20 +134,26 @@ const createReturn = async (req, res) => {
         });
       }
 
+      // ✅ Snapshot costPrice from the ORIGINAL sale item so that
+      // report aggregations can correctly reduce COGS on return.
+      const costPrice = saleItem.costPrice != null ? saleItem.costPrice : 0;
+
       const lineSubtotal = item.quantity * saleItem.price;
 
       preparedItems.push({
         product: saleItem.product,
         name: saleItem.name,
-        sku: saleItem.sku,
+        sku: saleItem.sku || '',
         quantity: item.quantity,
         price: saleItem.price,
+        costPrice, // ✅ snapshot
         subtotal: lineSubtotal,
       });
     }
 
     const totalReturnAmount = preparedItems.reduce((sum, i) => sum + i.subtotal, 0);
 
+    // ---- Decide how to settle: credit note against outstanding, then refund ----
     let refundAmount = 0;
     let creditAdjustment = 0;
 
@@ -166,9 +185,11 @@ const createReturn = async (req, res) => {
       performedBy: req.user ? req.user._id : null,
     });
 
-    sale.status = 'returned';
-    await sale.save();
+    // ✅ REMOVED: the two lines that flipped the parent sale to 'returned'.
+    // The sale stays 'completed' so reports can still see it. Returns live
+    // in their own collection and are subtracted by the report aggregations.
 
+    // ---- Restock inventory ----
     if (restock) {
       for (const item of preparedItems) {
         const inventory = await Inventory.findOneAndUpdate(
@@ -178,6 +199,12 @@ const createReturn = async (req, res) => {
             $set: { lastMovementAt: new Date() },
           },
           { new: true }
+        );
+
+        // ✅ Mirror the restock on Product.currentStock as well
+        await Product.updateOne(
+          { _id: item.product, owner: req.user._id },
+          { $inc: { currentStock: item.quantity } }
         );
 
         if (inventory) {
@@ -198,6 +225,7 @@ const createReturn = async (req, res) => {
       }
     }
 
+    // ---- Customer ledger (reduce outstanding) ----
     if (sale.customer && creditAdjustment > 0) {
       const customer = await Customer.findOne({
         _id: sale.customer,
@@ -226,6 +254,7 @@ const createReturn = async (req, res) => {
       }
     }
 
+    // ---- Cash refund (only if cash) ----
     if (refundAmount > 0 && refundMethod === 'cash') {
       await logCashTransaction({
         owner: req.user._id,
@@ -257,6 +286,9 @@ const createReturn = async (req, res) => {
   }
 };
 
+// ================================================================
+// GET / SEARCH
+// ================================================================
 const getReturns = async (req, res) => {
   try {
     const {
@@ -371,6 +403,9 @@ const searchReturns = async (req, res) => {
   }
 };
 
+// ================================================================
+// CANCEL RETURN
+// ================================================================
 const cancelReturn = async (req, res) => {
   try {
     const { reason = '' } = req.body;
@@ -387,6 +422,7 @@ const cancelReturn = async (req, res) => {
       return res.status(400).json({ message: `Return is already ${saleReturn.status}` });
     }
 
+    // ---- Reverse restock ----
     if (saleReturn.restock) {
       for (const item of saleReturn.items) {
         const inventory = await Inventory.findOneAndUpdate(
@@ -404,6 +440,12 @@ const cancelReturn = async (req, res) => {
           });
         }
 
+        // ✅ Mirror on Product.currentStock
+        await Product.updateOne(
+          { _id: item.product, owner: req.user._id },
+          { $inc: { currentStock: -item.quantity } }
+        );
+
         await StockMovement.create({
           owner: req.user._id,
           product: item.product,
@@ -420,6 +462,7 @@ const cancelReturn = async (req, res) => {
       }
     }
 
+    // ---- Reverse customer credit adjustment ----
     if (saleReturn.customer && saleReturn.creditAdjustment > 0) {
       const customer = await Customer.findOne({
         _id: saleReturn.customer,
@@ -448,6 +491,7 @@ const cancelReturn = async (req, res) => {
       }
     }
 
+    // ---- Reverse cash refund ----
     if (saleReturn.refundAmount > 0 && saleReturn.refundMethod === 'cash') {
       await logCashTransaction({
         owner: req.user._id,
@@ -479,6 +523,9 @@ const cancelReturn = async (req, res) => {
   }
 };
 
+// ================================================================
+// GET RETURNS BY SALE
+// ================================================================
 const getReturnsBySale = async (req, res) => {
   try {
     const { saleId } = req.params;

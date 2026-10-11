@@ -254,6 +254,8 @@ const createSale = async (req, res) => {
     });
 
     // ---- Stock decrement ----
+    // Decrement BOTH Inventory.currentStock and Product.currentStock so
+    // they stay in sync.
     for (const item of preparedItems) {
       const inventory = await Inventory.findOneAndUpdate(
         {
@@ -274,6 +276,12 @@ const createSale = async (req, res) => {
           message: `Insufficient stock for ${item.name}`,
         });
       }
+
+      // Mirror the decrement on the Product document
+      await Product.updateOne(
+        { _id: item.product, owner: req.user._id },
+        { $inc: { currentStock: -item.quantity } }
+      );
 
       await StockMovement.create({
         owner: req.user._id,
@@ -545,6 +553,8 @@ const cancelSale = async (req, res) => {
     }
 
     // ---- Restore stock ----
+    // Restore BOTH Inventory.currentStock and Product.currentStock so
+    // they stay in sync.
     for (const item of sale.items) {
       const inventory = await Inventory.findOneAndUpdate(
         { owner: req.user._id, product: item.product },
@@ -560,6 +570,12 @@ const cancelSale = async (req, res) => {
           message: `Inventory not found for product ${item.name}`,
         });
       }
+
+      // Mirror the restore on the Product document
+      await Product.updateOne(
+        { _id: item.product, owner: req.user._id },
+        { $inc: { currentStock: item.quantity } }
+      );
 
       await StockMovement.create({
         owner: req.user._id,

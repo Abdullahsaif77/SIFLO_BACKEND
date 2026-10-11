@@ -169,10 +169,11 @@ const createPurchase = async (req, res) => {
         });
       }
 
-      const product = await Product.findOne({
-        _id: item.product,
-        owner: req.user._id,
-      });
+      const product = await Product.findOneAndUpdate(
+        { _id: item.product, owner: req.user._id },
+        { $inc: { currentStock: +item.quantity } },
+        { new: true }
+      );
       if (!product) {
         return res.status(404).json({
           message: `Product not found: ${item.product}`,
