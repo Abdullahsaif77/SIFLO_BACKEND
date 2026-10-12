@@ -43,6 +43,14 @@ const parseLocalDateEnd = value => {
   return parseLocalDate(str);
 };
 
+// ✅ NEW: produce "YYYY-MM-DD" in server-local time
+const toLocalDateStr = (d = new Date()) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
 // ================================================================
 // HELPER — write a cash-out transaction into the open session
 // ================================================================
@@ -166,6 +174,13 @@ const createExpense = async (req, res) => {
 
     const expenseNumber = await getNextExpenseNumber(req.user._id);
 
+    // ✅ FIX: default expenseDate to LOCAL MIDNIGHT of today, not "now".
+    //         This keeps the expense inside day-boundary filters
+    //         (today / week / month) that use local-day windows.
+    const resolvedExpenseDate = expenseDate
+      ? parseLocalDate(expenseDate)
+      : parseLocalDate(toLocalDateStr(new Date()));
+
     const expense = await Expense.create({
       owner: req.user._id,
       expenseNumber,
@@ -173,7 +188,7 @@ const createExpense = async (req, res) => {
       categoryName: cat.name,
       amount,
       paymentMethod,
-      expenseDate: expenseDate ? parseLocalDate(expenseDate) : new Date(),
+      expenseDate: resolvedExpenseDate,
       reference,
       description,
       notes,
@@ -376,8 +391,6 @@ const searchExpenses = async (req, res) => {
 // ================================================================
 // UPDATE EXPENSE
 // ================================================================
-// Note: we don't touch the cash drawer here. If you want inline
-// cash edits, cancel the old expense and create a new one instead.
 const updateExpense = async (req, res) => {
   try {
     const { category, amount, paymentMethod, expenseDate, reference, description, notes } =
