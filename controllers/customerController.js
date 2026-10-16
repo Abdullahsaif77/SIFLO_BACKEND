@@ -159,7 +159,7 @@ const createCustomer = async (req, res) => {
 // ================================================================
 const getCustomers = async (req, res) => {
   try {
-    const { search, status, customerType, sort, page = 1, limit = 10 } = req.query;
+    const { search, status, customerType, sort, page = 1, limit = 100 } = req.query;
 
     const query = { owner: req.user._id };
 

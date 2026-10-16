@@ -300,7 +300,7 @@ const getReturns = async (req, res) => {
       to,
       sort,
       page = 1,
-      limit = 10,
+      limit = 100,
     } = req.query;
 
     const query = { owner: req.user._id };

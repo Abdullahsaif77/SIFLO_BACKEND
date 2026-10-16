@@ -451,7 +451,7 @@ const getCashBalance = async (req, res) => {
 
 const getLowStockProducts = async (req, res) => {
   try {
-    const { limit = 10 } = req.query;
+    const { limit = 100 } = req.query;
 
     const items = await Inventory.find({
       owner: req.user._id,
@@ -482,7 +482,7 @@ const getLowStockProducts = async (req, res) => {
 
 const getRecentSales = async (req, res) => {
   try {
-    const { limit = 10 } = req.query;
+    const { limit = 100 } = req.query;
 
     const sales = await Sale.find({ owner: req.user._id, status: 'completed' })
       .populate('customer', 'name phone')
@@ -498,7 +498,7 @@ const getRecentSales = async (req, res) => {
 
 const getRecentPurchases = async (req, res) => {
   try {
-    const { limit = 10 } = req.query;
+    const { limit = 100 } = req.query;
 
     const purchases = await Purchase.find({ owner: req.user._id, status: 'completed' })
       .populate('supplier', 'name phone company')

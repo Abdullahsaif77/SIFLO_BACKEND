@@ -71,7 +71,7 @@ const openSession = async (req, res) => {
 
 const getSessions = async (req, res) => {
   try {
-    const { status, from, to, sort, page = 1, limit = 10 } = req.query;
+    const { status, from, to, sort, page = 1, limit = 100 } = req.query;
 
     const query = { owner: req.user._id };
     if (status) query.status = status;

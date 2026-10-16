@@ -237,7 +237,7 @@ const getExpenses = async (req, res) => {
       maxAmount,
       sort,
       page = 1,
-      limit = 10,
+      limit = 100,
     } = req.query;
 
     const findQuery = { owner: req.user._id };
